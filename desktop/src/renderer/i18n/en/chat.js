@@ -104,6 +104,10 @@ export const EN_CHAT = {
   '{n} 类': '{n} categories',
   '{n} 行': '{n} lines',
   '{n} 字符': '{n} chars',
+  '从第 {n} 字符起': 'from char {n}',
+  '还有未读部分': 'more text unread',
+  '这次读取的信息没有随事件传来（内容不影响对话，模型那边是完整的）':
+    'This read\'s details were not carried with the event (the conversation and the model\'s copy are unaffected)',
 
   // 子代理结构化回答（SwarmResult.jsx）
   '侦察目标': 'Recon targets',

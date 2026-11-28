@@ -149,9 +149,18 @@ function toolMeta(e) {
       return { icon: 'edit', label: 'Edit', file: p.file, dir: p.dir, added: r.added, removed: r.removed };
     case 'write_file':
       return { icon: 'file', label: 'Write', file: p.file, dir: p.dir, added: r.added, removed: r.removed };
-    case 'read_playbook':
-      // 技能加载：ZCode 式紧凑壳——行内只露 "Skill"，类目/文件等细节收进展开面板
-      return { icon: 'skill', label: 'Skill', detail: '' };
+    case 'read_playbook': {
+      // 技能加载（0.34.9）：行内要能看出「读了哪一类」——以前写死 'Skill' + 空 detail，
+      // 用户只看到一排一模一样的 "Skill" 行，完全不知道读了什么。
+      // 类目名优先取结果里的 dir（去掉 02- 这种编号前缀后仍保留编号，便于对照目录），
+      // 结果还没回来（running）时用参数里的 topic 兜底。
+      const dirName = String(r.dir || '').trim();
+      const topic = String(a.topic || '').trim();
+      const file = String(a.file || r.file || '').trim();
+      const label = dirName || topic || 'Skill';
+      const extra = r.totalChars != null ? t('{n} 字符', { n: r.totalChars }) : '';
+      return { icon: 'skill', label, detail: file && file.toLowerCase() !== 'skill.md' ? oneLine(file, 80) : '', extra };
+    }
     case 'list_playbooks':
       return { icon: 'skill', label: 'Skills', detail: r.total ? t('{n} 类', { n: r.total }) : t('40 类') };
     case 'remember_project':
@@ -216,16 +225,34 @@ function ReadDetail({ result }) {
   );
 }
 
-function PlaybookDetail({ result }) {
+function PlaybookDetail({ result, args }) {
   if (result?.error) return <div className="text-xs text-ink/70">{humanizeToolError(result.error)}</div>;
+  const r = result && typeof result === 'object' ? result : {};
+  const a = parseArgs(args);
+  // 字段可能被上游摘要裁掉（结果过大时只保留白名单）。任何一项缺失都不许渲染成 undefined：
+  // 用户实测看到「undefined chars」——那比不显示更糟，会让人以为工具坏了。
+  const dir = String(r.dir || a.topic || '').trim();
+  const file = String(r.file || a.file || '').trim();
+  // 注意：不能只写 Number.isFinite(Number(x))——Number(null) 和 Number('') 都是 0，
+  // 会把「字段缺失」渲染成「0 字符」。先排掉 null/''，再转数字。
+  const num = (v) => (v == null || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+  const chars = num(r.totalChars);
+  const content = typeof r.content === 'string' ? r.content : (typeof r.preview === 'string' ? r.preview : '');
+  const offset = num(r.offset) ?? 0;
+  const missing = !dir && !file;
   return (
     <div className="space-y-1.5 text-[11px]">
       <div className="flex items-center gap-2 font-mono text-mute/60">
-        <span>{result?.dir}</span>
-        <span className="text-goldSoft/80">{result?.file}</span>
-        <span className="text-mute/40">{t('{n} 字符', { n: result?.totalChars })}</span>
+        {dir ? <span>{dir}</span> : null}
+        {file ? <span className="text-goldSoft/80">{file}</span> : null}
+        {chars != null ? <span className="text-mute/40" data-testid="playbook-chars">{t('{n} 字符', { n: chars })}</span> : null}
+        {offset > 0 ? <span className="text-mute/40">{t('从第 {n} 字符起', { n: offset })}</span> : null}
+        {r.nextOffset != null ? <span className="text-goldDeep">{t('还有未读部分')}</span> : null}
       </div>
-      <pre className="rounded-md bg-sunken px-2.5 py-2 font-mono text-ink/75 whitespace-pre-wrap break-all max-h-72 overflow-y-auto">{result?.content || ''}</pre>
+      {missing && !content ? (
+        <div className="text-mute/50">{t('这次读取的信息没有随事件传来（内容不影响对话，模型那边是完整的）')}</div>
+      ) : null}
+      {content ? <pre className="rounded-md bg-sunken px-2.5 py-2 font-mono text-ink/75 whitespace-pre-wrap break-all max-h-72 overflow-y-auto">{content}</pre> : null}
     </div>
   );
 }
@@ -330,7 +357,7 @@ function ToolEntry({ e, cardInBody }) {
           ) : isRead ? (
             <ReadDetail result={e.result} />
           ) : isPlaybook ? (
-            <PlaybookDetail result={e.result} />
+            <PlaybookDetail result={e.result} args={e.args} />
           ) : isAgent ? (
             <SpawnAgentDetail e={e} />
           ) : showCardHint ? (

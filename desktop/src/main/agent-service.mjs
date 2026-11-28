@@ -1201,6 +1201,17 @@ function awaitWithAbort(promise, signal, graceMs = TOOL_ABORT_GRACE_MS) {
 // 大对象截成 preview。没有它，运行中的工具行只能显示静态文字，用户不知道「已转后台」。
 export const UI_RESULT_MAX_CHARS = 400;
 
+// 「元信息 + 长正文」型工具：正文必然超限，但定位信息是这张卡片的全部意义，必须活下来。
+// 白名单只放短标量/数组，正文（content）不进白名单——它照旧压成 preview。
+// 覆盖两类结果：
+//   · read_playbook  → topic / dir / file / totalChars（技能行要显示读了哪一类）
+//   · web_fetch      → url / status / title（抓取行要显示抓了哪个地址、结果如何）
+// 两个工具都用 totalChars 标记「正文被裁剪」，不能只按 totalChars 判断是哪一类。
+export const PLAYBOOK_SUMMARY_FIELDS = [
+  'topic', 'dir', 'name', 'cn', 'file', 'path', 'files', 'totalChars', 'offset', 'nextOffset', 'error', 'hint',
+  'url', 'finalUrl', 'status', 'contentType', 'title', 'source', 'warning'
+];
+
 /**
  * tool-end 的结果摘要（≤ max 字）。小对象原样返回（note 等结构化字段都保留）；
  * 大对象只留 note，或截断 preview —— 绝不把整块 stdout / 大 JSON 塞进事件流。
@@ -1213,6 +1224,26 @@ export function uiResultSummary(result, max = UI_RESULT_MAX_CHARS) {
   let text = '';
   try { text = JSON.stringify(result) ?? ''; } catch { text = ''; }
   if (text.length <= max) return result; // 小结果：原样（含 note），不多造形状
+  // 读技能手册 / 抓网页：正文一定超限，但「读到哪一类 / 抓了哪个地址」是这张卡片的全部意义。
+  // 只留 preview 会让展开面板读到 undefined.dir / undefined.totalChars（0.34.8 用户实测
+  // 「Skill 行没有名字、展开显示 undefined chars」）。这类结果按白名单保字段、正文照旧截断。
+  if (result.topic != null || result.totalChars != null) {
+    const out = { truncated: true, chars: text.length };
+    for (const k of PLAYBOOK_SUMMARY_FIELDS) {
+      const v = result[k];
+      if (v == null) continue;
+      // 短标量原样；路径裁 240；files 只留名字（面板只显示文件名，size 用不上）
+      if (k === 'files' && Array.isArray(v)) {
+        out.files = v.slice(0, 20).map((f) => (f && typeof f === 'object' ? String(f.name || '') : String(f))).filter(Boolean);
+      } else if (typeof v === 'string') out[k] = v.slice(0, 240);
+      else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+    }
+    // note 是「已转后台」「还有 N 字没读」这类提示，和定位字段同等重要（以前只有它活下来，现在别丢）
+    if (typeof result.note === 'string' && result.note.trim()) out.note = result.note.slice(0, max);
+    const body = typeof result.content === 'string' ? result.content : '';
+    out.preview = body.slice(0, max) || text.slice(0, max);
+    return out;
+  }
   const out = { truncated: true, chars: text.length };
   if (typeof result.note === 'string' && result.note.trim()) out.note = result.note.slice(0, max);
   else out.preview = text.slice(0, max);

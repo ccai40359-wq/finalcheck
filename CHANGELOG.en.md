@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.34.9] - 2026-11-29
+
+This release fixes something invisible: when the AI loaded a methodology skill, the timeline row had no name at all.
+
+### Fixed
+
+- **Skill rows show which category was loaded**: every `read_playbook` used to render as the same hard-coded "Skill" row, so four different categories looked identical; rows now show the category that was actually loaded, the companion file name, and the handbook's character count.
+- **Expanding a skill row no longer shows "undefined chars"**: when the result was large, the summary stripped the locator fields along with the body, so the detail panel read no category and no count and rendered `undefined chars` above an empty block; the category, file name and character count now survive, and if the body is missing the panel says plainly that the conversation and the model's copy are unaffected.
+
 ## [0.34.8] - 2026-11-28
 
 This release makes the AI align with industry practice before starting work, adds three guardrails against risky moves, and merges codex's mobile stability fixes.
