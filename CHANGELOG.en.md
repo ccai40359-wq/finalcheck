@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.34.8] - 2026-11-28
+
+This release makes the AI align with industry practice before starting work, and adds three guardrails against risky moves.
+
+### Added
+
+- **Tech choices follow industry practice**: new projects start on the mainstream stack — websites get a Vite + React + TypeScript project instead of bare HTML; fine-tuning follows the HuggingFace + PEFT/LoRA pipeline; scraping uses Playwright; existing projects keep their own stack.
+- **Three guardrails**: estimation questions are answered with estimates only (no more loading an 18GB model into VRAM to answer "how much VRAM"); long-running background tasks are user assets — stopping them requires confirming checkpoints and your approval; unverified conclusions are labeled as speculation and key numbers are re-computed.
+
+### Fixed
+
+- The compaction scenario is more tolerant of system-prompt growth (test window and fixtures rebalanced).
+
 ## [0.34.7] - 2026-11-28
 
 This release makes the AI better at doing things at the same time: independent commands run together, and it knows what GPU you have. Switching sessions on the phone is faster too.

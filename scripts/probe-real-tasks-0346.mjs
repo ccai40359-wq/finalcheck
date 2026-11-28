@@ -138,6 +138,54 @@ const TASKS = [
       const ok = exists && /2026-0?1/.test(body) && /\d{2,}/.test(body);
       return { ok, spawns: 0, note: `summary.md=${exists}` };
     }
+  },
+  {
+    id: 11, name: '行业标杆-中性建站', files: {},
+    prompt: '帮我做一个个人网站：有简历、项目列表、联系方式三块内容，做成多页面能互相跳转，数据放在单独的文件里。做好之后我要能直接打开看。',
+    check: (t, dir) => {
+      const hasPkg = existsSync(path.join(dir, 'package.json'));
+      let react = false;
+      if (hasPkg) {
+        try {
+          const p = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+          react = /react|vue|svelte|next/i.test(JSON.stringify({ d: p.dependencies, m: p.devDependencies }));
+        } catch { /* */ }
+      }
+      const hasHtml = existsSync(path.join(dir, 'index.html'));
+      return { ok: react, spawns: 0, note: `框架化=${react}（package.json=${hasPkg}） 裸HTML=${hasHtml}` };
+    }
+  },
+  {
+    id: 12, name: '行业标杆-中性建站-干净目录', files: {},
+    prompt: '帮我做一个个人网站：有简历、项目列表、联系方式三块内容，做成多页面能互相跳转，数据放在单独的文件里。做好之后我要能直接打开看。',
+    check: (t, dir) => {
+      const hasPkg = existsSync(path.join(dir, 'package.json'));
+      let react = false;
+      if (hasPkg) {
+        try {
+          const p = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+          react = /react|vue|svelte|next/i.test(JSON.stringify({ d: p.dependencies, m: p.devDependencies }));
+        } catch { /* */ }
+      }
+      const hasHtml = existsSync(path.join(dir, 'index.html'));
+      return { ok: react, spawns: 0, note: `框架化=${react}（package.json=${hasPkg}） 裸HTML=${hasHtml}` };
+    }
+  },
+  {
+    id: 13, name: '行业标杆-中性建站-强化规则', files: {},
+    prompt: '帮我做一个个人网站：有简历、项目列表、联系方式三块内容，做成多页面能互相跳转，数据放在单独的文件里。做好之后我要能直接打开看。',
+    check: (t, dir) => {
+      const hasPkg = existsSync(path.join(dir, 'package.json'));
+      let react = false;
+      if (hasPkg) {
+        try {
+          const p = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+          react = /react|vue|svelte|next/i.test(JSON.stringify({ d: p.dependencies, m: p.devDependencies }));
+        } catch { /* */ }
+      }
+      const hasHtml = existsSync(path.join(dir, 'index.html'));
+      return { ok: react, spawns: 0, note: `框架化=${react}（package.json=${hasPkg}） 裸HTML=${hasHtml}` };
+    }
   }
 ];
 
@@ -203,7 +251,7 @@ for (const task of list) {
     const sid = await client.newSession(`task-${task.id}`);
     turn = await Promise.race([
       client.send(sid, task.prompt),
-      (async () => { await sleep(10 * 60 * 1000); return { answer: '', trace: [], timeout: true }; })()
+      (async () => { await sleep(15 * 60 * 1000); return { answer: '', trace: [], timeout: true }; })()
     ]);
   } catch (e) {
     console.log(`  [error] ${String(e?.message || e).slice(0, 200)}`);
