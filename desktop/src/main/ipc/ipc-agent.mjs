@@ -86,6 +86,16 @@ export function createLiveModelResolver({ store, sessionsStore, sessionId = null
   return { resolve, current: () => last };
 }
 
+export function readAgentRunState(run, cursor) {
+  if (!run) return null;
+  const { runId, seq } = run.snapshot;
+  const stopping = run.signal.aborted;
+  if (cursor?.runId === runId && cursor.seq === seq) {
+    return { unchanged: true, runId, seq, stopping };
+  }
+  return structuredClone({ ...run.snapshot, stopping });
+}
+
 // ---- Agent（tool-use 循环 + 流式 token 转发 + 会话落盘） ----
 export function registerAgentIpc({
   ipcMain,
@@ -105,10 +115,7 @@ export function registerAgentIpc({
   // One snapshot per executing invocation only. Separate from activeChats because cancel removes
   // its controller before persistence/cleanup finishes; a reattached renderer must await settlement.
   const liveRuns = new Map();
-  ipcMain.handle('finalcheck:agent-run-state', (_e, sessionId) => {
-    const run = liveRuns.get(sessionId);
-    return run ? structuredClone({ ...run.snapshot, stopping: run.signal.aborted }) : null;
-  });
+  ipcMain.handle('finalcheck:agent-run-state', (_e, sessionId, cursor) => readAgentRunState(liveRuns.get(sessionId), cursor));
 
   // 回合中途提问：pending 只活在内存里；问题/回答由 ask_user 的 tool part 落库
   // （args 在 tool-start 写入，{answer} 在 tool-end 写入），重开会话从 trace 还原卡片。

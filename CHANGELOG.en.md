@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.34.6-codex] - 2026-11-28
+
+### Fixed
+
+- Files selected on a phone reach the composer even when uploading takes time.
+- A phone can retrieve a long-running task's result for ten minutes after completion.
+- Background commands that produce a burst of output retain the final lines in the output panel and completion notice.
+
+### Improved
+
+- Compressing large mobile responses no longer blocks the desktop main thread, and expired task results are released automatically.
+- Reopening an active session avoids redundant snapshots and overlapping status requests on slow connections.
+
 ## [0.34.5] - 2026-11-27
 
 This release teaches the AI to tell a question from a task, and background tasks no longer report false failures.

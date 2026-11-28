@@ -3,7 +3,9 @@
 import path from 'node:path';
 import os from 'node:os';
 import { stat } from 'node:fs/promises';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -218,27 +220,69 @@ function openBackgroundLog() {
   }
 }
 
-/** 每秒读日志文件新增的部分交给 onChunk；stop() 时再读最后一次。 */
+/** 每次轮询读一块。stop() 返回的 Promise 在退出时的日志末尾送达后完成。 */
 export function tailLogFile(file, onChunk, { intervalMs = 1000, maxChunk = 256 * 1024 } = {}) {
   let offset = 0;
-  const readNew = () => {
+  let decoder = new StringDecoder('utf8');
+  let stopping;
+
+  function readChunk(fd, end) {
+    const length = Math.min(end - offset, maxChunk);
+    if (length <= 0) return 0;
+    const buf = Buffer.allocUnsafe(length);
+    const n = readSync(fd, buf, 0, length, offset);
+    offset += n;
+    const text = decoder.write(buf.subarray(0, n));
+    if (text) onChunk(text);
+    return n;
+  }
+
+  function readNow() {
+    if (stopping) return;
     let fd = null;
     try {
-      const size = statSync(file).size;
-      if (size <= offset) return;
-      const len = Math.min(size - offset, maxChunk);
-      const buf = Buffer.alloc(len);
       fd = openSync(file, 'r');
-      const n = readSync(fd, buf, 0, len, offset);
-      offset += n;
-      if (n > 0) onChunk(buf.subarray(0, n).toString('utf8'));
+      readChunk(fd, fstatSync(fd).size);
     } catch { /* 文件还没建 / 被删：下次再试 */ } finally {
-      if (fd !== null) { try { closeSync(fd); } catch { /* 忽略 */ } }
+      if (fd !== null) closeSync(fd);
     }
-  };
-  const timer = setInterval(readNew, intervalMs);
+  }
+
+  async function drain() {
+    let fd = null;
+    try {
+      fd = openSync(file, 'r');
+      const end = fstatSync(fd).size;
+      if (end - offset > 8 * maxChunk) {
+        // 巨量积压只取头尾，避免任务结束要等整份日志重放。
+        readChunk(fd, end);
+        offset = end - maxChunk;
+        const prefix = Buffer.alloc(3);
+        const n = readSync(fd, prefix, 0, Math.min(3, maxChunk), offset);
+        for (let i = 0; i < n && (prefix[i] & 0xc0) === 0x80; i++) offset++;
+        decoder = new StringDecoder('utf8');
+        onChunk('\n…[输出过长，中间部分已省略]…\n');
+        await nextTurn();
+      }
+      while (offset < end) {
+        if (!readChunk(fd, end) || offset >= end) break;
+        await nextTurn();
+      }
+      const final = decoder.end();
+      if (final) onChunk(final);
+    } catch { /* 日志已不可读，仍然让后台任务完成 */ } finally {
+      if (fd !== null) closeSync(fd);
+    }
+  }
+
+  const timer = setInterval(readNow, intervalMs);
   timer.unref?.();
-  return { stop: () => { clearInterval(timer); readNew(); readNew(); }, readNow: readNew };
+  function stop() {
+    clearInterval(timer);
+    stopping ??= drain();
+    return stopping;
+  }
+  return { stop, readNow };
 }
 
 export const RUN_COMMAND_BACKGROUND_HINT = '启动常驻服务请直接用 background:true，不要在命令里用 Start-Process / start /b 然后等它返回。';
@@ -544,9 +588,9 @@ export function runCommandWithSignal(command, {
       releaseProcess({ unref: false });
       if (hooks) {
         const tail = bgLog ? tailLogFile(bgLog.path, (s) => { try { hooks.onData?.(s, 'stdout'); } catch { /* 忽略 */ } }) : null;
-        proc.once('exit', (c) => {
-          // 退出时再读最后一次，确保报错那几行也进面板 / 通知
-          try { tail?.stop(); } catch { /* 忽略 */ }
+        proc.once('exit', async (c) => {
+          // 完成通知会读取账本，此前要把日志末尾送达。
+          try { await tail?.stop(); } catch { /* 忽略 */ }
           try { hooks.onExit?.(c ?? 0); } catch { /* 忽略 */ }
         });
         return finish({ blocked: false, background: true, detached: true, taskId: hooks.taskId, code: null, pid, note: hooks.note, stdout: out, stderr: err });

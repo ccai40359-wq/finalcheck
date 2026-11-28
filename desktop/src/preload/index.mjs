@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld('finalcheck', {
   // ⚠️ 必须透传第 4 参 opts（0.32.7 真机踩到）：只写 3 个参数时，渲染层传的
   // { unattended: true } 会被 contextBridge 静默丢弃 → 主进程收不到"这是定时回合"。
   agentChat: (messages, confirmedHosts, sessionId, opts) => ipcRenderer.invoke('finalcheck:agent-chat', messages, confirmedHosts, sessionId, opts ?? null),
-  agentRunState: (sessionId) => ipcRenderer.invoke('finalcheck:agent-run-state', sessionId),
+  agentRunState: (sessionId, cursor = null) => ipcRenderer.invoke('finalcheck:agent-run-state', sessionId, cursor),
   agentSteer: (sessionId, text) => ipcRenderer.invoke('finalcheck:agent-steer', sessionId, text),
   // 0.33.5 后台任务（命令转后台 / 后台子代理）
   bgTasksList: (sessionId) => ipcRenderer.invoke('finalcheck:bg-tasks-list', sessionId),

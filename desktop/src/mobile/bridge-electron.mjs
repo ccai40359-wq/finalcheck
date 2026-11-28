@@ -5,6 +5,7 @@
 // 这样桌面端的界面、按钮、交互一个不改，在手机浏览器里原样跑。
 // 只有 Electron 才有的几样（原生选文件夹 / 选文件 / 剪贴板 / 用系统程序打开 / 窗口按钮）在这里换成浏览器的做法。
 
+import { pickMobileFiles } from './file-picker.mjs';
 import { isReadCall, createLatestOnly } from './rpc-policy.mjs';
 
 const BEARER_KEY = 'fc-mobile-app-bearer';
@@ -236,34 +237,20 @@ async function rpc(channel, args) {
   }
   if (r.status === 401) { unpaired(); throw new Error('需要重新配对'); }
   const j = await r.json().catch(() => ({ ok: false, error: '电脑返回了无法识别的内容' }));
-  if (j.deferred) return new Promise((resolve, reject) => deferred.set(j.deferred, { resolve, reject }));
+  if (j.deferred) return new Promise((resolve, reject) => {
+    deferred.set(j.deferred, { resolve, reject });
+    // Completion can arrive over the event stream before this HTTP response.
+    void fetchDeferred(j.deferred);
+  });
   if (!j.ok) throw new Error(j.error || '操作失败');
   return decode(j.result);
 }
 
 // ---------------- 浏览器里替代 Electron 原生能力 ----------------
 function pickFilesInBrowser() {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.multiple = true;
-    input.style.display = 'none';
-    document.body.appendChild(input);
-    let done = false;
-    const finish = (v) => { if (done) return; done = true; input.remove(); resolve(v); };
-    input.addEventListener('change', async () => {
-      const paths = [];
-      for (const f of Array.from(input.files || [])) {
-        if (f.size > 20 * 1024 * 1024) continue;
-        const buf = new Uint8Array(await f.arrayBuffer());
-        const saved = await rpc('finalcheck:attachment:save', [{ name: f.name || 'file', dataBase64: b64FromBytes(buf) }]).catch(() => null);
-        if (saved?.path) paths.push(saved.path);
-      }
-      finish(paths);
-    });
-    // 取消选择：页面重新拿到焦点后还没 change 就当取消
-    window.addEventListener('focus', () => setTimeout(() => finish([]), 1500), { once: true });
-    input.click();
+  return pickMobileFiles(async (file) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return rpc('finalcheck:attachment:save', [{ name: file.name || 'file', dataBase64: b64FromBytes(bytes) }]);
   });
 }
 
