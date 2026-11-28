@@ -414,7 +414,7 @@ async function main() {
     const state = await evaluate(`(() => ({
       title: document.title,
       readyState: document.readyState,
-      workspaces: !!(document.body && document.body.innerText.includes('Workspaces'))
+      workspaces: !!(document.body && document.body.innerText.toLowerCase().includes('workspaces'))
     }))()`);
     return state && state.readyState === 'complete' && state.workspaces ? state : null;
   }, 'document readyState=complete + Workspaces', { timeout: 40_000 });

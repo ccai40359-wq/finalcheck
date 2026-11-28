@@ -32,6 +32,23 @@ const TICKET_TTL_MS = 60 * 1000;
 const MAX_STREAMS = 8;
 const MAX_DEVICE_TOKENS = 8;
 
+function acceptsGzip(header = '') {
+  let wildcard = false;
+  for (const item of header.toLowerCase().split(',')) {
+    const [coding, weight] = item.trim().split(/\s*;\s*/);
+    const allowed = weight === undefined || Number(weight.replace(/^q\s*=\s*/, '')) > 0;
+    if (coding === 'gzip') return allowed;
+    if (coding === '*') wildcard = allowed;
+  }
+  return wildcard;
+}
+
+function gzip(body, level = 6) {
+  return new Promise((resolve, reject) => {
+    zlib.gzip(body, { level }, (error, data) => error ? reject(error) : resolve(data));
+  });
+}
+
 /** 改了「会话 / 项目列表」的调用：做完后通知所有端刷新列表 */
 export const SYNC_CHANNELS = new Map([
   ['finalcheck:sessions:new', 'sessions'], ['finalcheck:sessions:delete', 'sessions'], ['finalcheck:sessions:rename', 'sessions'],
@@ -403,6 +420,7 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
     for (const res of clients) {
       if (res.writableLength > MAX_BACKLOG_BYTES) { res.destroy(); clients.delete(res); } else res.write(frame);
     }
+    return ev.seq;
   }
 
   // ---------- 3. 手机调主进程 ----------
@@ -460,25 +478,30 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
 
   // ---------- 4. HTTP ----------
   // 弱网 / 隧道下 JSON 压缩后通常只剩 1/5～1/10：会话历史、配置、大事件都走这里
-  function sendBody(res, status, body, headers) {
+  async function sendBody(res, status, body, headers, compress = gzip) {
     const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
-    if (res.__gz && buf.length > 64 * 1024) {
-      // 0.34.7 大响应（会话历史几 MB）异步压缩：gzipSync 在电脑主进程上同步跑几百毫秒，期间电脑界面和手机事件流一起卡
-      zlib.gzip(buf, { level: 6 }, (err, gz) => {
-        if (err) { res.writeHead(status, headers); res.end(buf); return; }
-        res.writeHead(status, { ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
-        res.end(gz);
-      });
-    } else if (res.__gz && buf.length > 1024) {
-      res.writeHead(status, { ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
-      res.end(zlib.gzipSync(buf, { level: 6 }));
-    } else {
-      res.writeHead(status, headers);
-      res.end(buf);
+    // 合并（0.34.8）：取 codex 的结构（注入式 compress + destroyed/writableEnded 守卫 + content-length），
+    // 并保留 0.34.7 的分层：>64KB 大响应走注入的异步压缩（gzipSync 在主进程同步跑几百毫秒会卡两端），
+    // 1KB~64KB 小体走同步 gzip（省一次 promise 往返）。
+    let output = buf;
+    if (res.__gz && buf.length > 1024) {
+      headers.vary = 'accept-encoding';
+      try {
+        output = buf.length > 64 * 1024
+          ? await compress(buf)
+          : zlib.gzipSync(buf, { level: 6 });
+        headers['content-encoding'] = 'gzip';
+      } catch (error) {
+        log(`[mobile] gzip 失败，发送原始内容：${error?.message || error}`);
+        output = buf;
+      }
     }
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(status, { ...headers, 'content-length': output.length });
+    res.end(output);
   }
   function sendJson(res, status, value) {
-    sendBody(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+    return sendBody(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
   }
   async function readBody(req, limit = 1024 * 1024) {
     const length = Number(req.headers['content-length'] || 0);
@@ -525,26 +548,40 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
       file = path.join(staticDir, 'assets', rel);
       cache = 'public, max-age=31536000, immutable';
     } else return false;
-    const body = await fs.promises.readFile(file).catch(() => null);
-    if (!body) {
+    const handle = await fs.promises.open(file, 'r').catch(() => null);
+    if (!handle) {
       if (route.startsWith('/assets/')) return false;
       res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('手机网页还没打包：在 desktop 目录运行 node scripts/build-mobile.mjs');
       return true;
     }
-    const headers = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': cache, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
     const ext = path.extname(file).toLowerCase();
-    if (res.__gz && body.length > 1024 && ['.html', '.js', '.mjs', '.css', '.json', '.svg', '.wasm'].includes(ext)) {
-      // 打包产物不变：压一次缓存起来（1MB 级的 js 每次现压太慢）
-      let gz = gzCache.get(file);
-      if (!gz || gz.size !== body.length) { gz = { size: body.length, data: zlib.gzipSync(body, { level: 9 }) }; gzCache.set(file, gz); }
-      res.writeHead(200, { ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
-      res.end(gz.data);
-      return true;
+    const headers = { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': cache, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+    const compressible = ['.html', '.js', '.mjs', '.css', '.json', '.svg', '.wasm'].includes(ext);
+    let body, revision;
+    try {
+      if (res.__gz && compressible) {
+        const stat = await handle.stat({ bigint: true });
+        revision = `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+      }
+      body = await handle.readFile();
+    } finally {
+      await handle.close();
     }
-    res.writeHead(200, headers);
-    res.end(body);
+    await sendBody(res, 200, body, headers, compressible ? (buf) => compressedAsset(file, revision, buf) : null);
     return true;
+  }
+
+  function compressedAsset(file, revision, body) {
+    const cached = gzCache.get(file);
+    if (cached?.revision === revision) return cached.data;
+    // 同一版文件的并发请求共享一次压缩，失败后下次请求可以重试。
+    const data = gzip(body, 9).catch((error) => {
+      if (gzCache.get(file)?.data === data) gzCache.delete(file);
+      throw error;
+    });
+    gzCache.set(file, { revision, data });
+    return data;
   }
 
   async function pair(body, res) {
@@ -558,7 +595,7 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
     saved.tokens = [...saved.tokens, { hash: sha(bearer), at: Date.now() }].slice(-MAX_DEVICE_TOKENS);
     writeState();
     emitAll('finalcheck:mobile:changed', publicState());
-    sendJson(res, 200, { ok: true, bearer, device: saved.device });
+    return sendJson(res, 200, { ok: true, bearer, device: saved.device });
   }
 
   function openEvents(req, res, url) {
@@ -596,6 +633,7 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
   }
 
   async function rpc(req, res) {
+    const owner = server;
     const body = await readBody(req, 32 * 1024 * 1024);
     const channel = body.channel;
     const args = decodeIn(body.args);
@@ -605,9 +643,9 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
       : channel === 'finalcheck:sessions:open' ? async () => slimSessionForPhone(await call(channel, args))
       : () => call(channel, args);
     const id = crypto.randomBytes(9).toString('base64url');
-    const entry = { at: Date.now(), done: false };
-    const p = Promise.resolve().then(work).then(
-      (result) => Object.assign(entry, { done: true, ok: true, result: encodeOut(result) }),
+    const entry = { done: false };
+    const p = Promise.resolve().then(work).then(encodeOut).then(
+      (result) => Object.assign(entry, { done: true, ok: true, result }),
       (error) => {
         if (!(error instanceof HttpError)) log(`[mobile] ${channel} 失败：${error?.message || error}`);
         Object.assign(entry, { done: true, ok: false, error: error?.message || '操作失败' });
@@ -618,24 +656,44 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
     clearTimeout(timer);
     if (waited) return entry.ok ? sendJson(res, 200, { ok: true, result: entry.result }) : sendJson(res, 200, { ok: false, error: entry.error });
     // 长调用（比如一整轮对话）：先回个 id，结果完成后从事件流推（断线重连后可用 /api/rpc-result 补取）
+    if (!owner || server !== owner) throw new HttpError(503, '手机访问已关闭');
     results.set(id, entry);
-    p.then(() => push({ rpc: id, ok: entry.ok, result: entry.result, error: entry.error }));
-    sendJson(res, 200, { ok: true, deferred: id });
+    p.then(() => {
+      if (results.get(id) !== entry) return;
+      entry.expiresAt = Date.now() + RPC_RESULT_TTL;
+      entry.timer = setTimeout(() => forgetResult(id, entry), RPC_RESULT_TTL);
+      entry.timer.unref?.();
+      entry.eventSeq = push({ rpc: id, ok: entry.ok, result: entry.result, error: entry.error });
+    });
+    return sendJson(res, 200, { ok: true, deferred: id });
+  }
+  function forgetResult(id, entry) {
+    clearTimeout(entry.timer);
+    results.delete(id);
+    if (!entry.eventSeq) return;
+    const data = bigEvents.get(entry.eventSeq);
+    if (data) {
+      bigBytes -= data.length;
+      bigEvents.delete(entry.eventSeq);
+    }
+    // Keep the replay cursor continuous without retaining the expired response body.
+    const cached = events.find((event) => event.seq === entry.eventSeq);
+    if (cached) cached.frame = `id: ${cached.seq}\ndata: {"ka":1}\n\n`;
   }
   async function rpcResult(req, res) {
     const { id } = await readBody(req);
-    const now = Date.now();
-    for (const [k, v] of results) if (v.done && now - v.at > RPC_RESULT_TTL) results.delete(k);
     const entry = typeof id === 'string' ? results.get(id) : null;
-    if (!entry) return sendJson(res, 200, { ok: false, error: '结果已过期，请刷新页面' });
-    if (!entry.done) return sendJson(res, 200, { pending: true });
-    results.delete(id);
-    sendJson(res, 200, { ok: entry.ok, result: entry.result, error: entry.error });
+    if (entry && !entry.done) return sendJson(res, 200, { pending: true });
+    if (entry) {
+      if (Date.now() < entry.expiresAt) return sendJson(res, 200, { ok: entry.ok, result: entry.result, error: entry.error });
+      forgetResult(id, entry);
+    }
+    return sendJson(res, 200, { ok: false, error: '结果已过期，请刷新页面' });
   }
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
-    res.__gz = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+    res.__gz = acceptsGzip(req.headers['accept-encoding']);
     // 挂在反向代理的子路径下（/fc-mobile/…）也能用：只看最后的路由部分
     let route = url.pathname;
     const api = route.indexOf('/api/');
@@ -704,6 +762,8 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
   function safeLogin(fn, fallback) { try { return fn(); } catch (e) { log(`[mobile] 开机启动设置失败：${e?.message || e}`); return fallback; } }
   async function stopServer() {
     tunnelKey = ''; tunnel.stop();
+    for (const [id, entry] of results) forgetResult(id, entry);
+    gzCache.clear();
     if (!server) return;
     for (const r of clients) { try { r.end(); } catch { /* ignore */ } }
     clients.clear();

@@ -90,6 +90,16 @@ export function createLiveModelResolver({ store, sessionsStore, sessionId = null
   return { resolve, current: () => last };
 }
 
+export function readAgentRunState(run, cursor) {
+  if (!run) return null;
+  const { runId, seq } = run.snapshot;
+  const stopping = run.signal.aborted;
+  if (cursor?.runId === runId && cursor.seq === seq) {
+    return { unchanged: true, runId, seq, stopping };
+  }
+  return structuredClone({ ...run.snapshot, stopping });
+}
+
 // ---- Agent（tool-use 循环 + 流式 token 转发 + 会话落盘） ----
 export function registerAgentIpc({
   ipcMain,
@@ -109,10 +119,7 @@ export function registerAgentIpc({
   // One snapshot per executing invocation only. Separate from activeChats because cancel removes
   // its controller before persistence/cleanup finishes; a reattached renderer must await settlement.
   const liveRuns = new Map();
-  ipcMain.handle('finalcheck:agent-run-state', (_e, sessionId) => {
-    const run = liveRuns.get(sessionId);
-    return run ? structuredClone({ ...run.snapshot, stopping: run.signal.aborted }) : null;
-  });
+  ipcMain.handle('finalcheck:agent-run-state', (_e, sessionId, cursor) => readAgentRunState(liveRuns.get(sessionId), cursor));
 
   // 回合中途提问：pending 只活在内存里；问题/回答由 ask_user 的 tool part 落库
   // （args 在 tool-start 写入，{answer} 在 tool-end 写入），重开会话从 trace 还原卡片。
@@ -137,9 +144,15 @@ export function registerAgentIpc({
   const sendToWin = (channel, payload) => {
     try { const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send(channel, payload); } catch { /* 窗口重载中 */ }
   };
+  function markTaskEnd(completed, background = false) {
+    const label = background ? '后台任务' : '任务';
+    try { attention?.markAttention?.(getWin(), 'done', 'FinalCheck：' + label + (completed ? '已完成' : '已中断')); }
+    catch { /* A notification must not interrupt task cleanup. */ }
+  }
   const bgTasks = createBgTaskManager({
     onChange: (sessionId, tasks) => sendToWin('finalcheck:bg-tasks', { sessionId, tasks }),
     onFinish: (task) => {
+      markTaskEnd(task.status === 'done', true);
       if (!state.activeChats.has(task.sessionId)) sendToWin('finalcheck:bg-task-done', { sessionId: task.sessionId, id: task.id, title: task.title, status: task.status });
     }
   });
@@ -513,11 +526,7 @@ export function registerAgentIpc({
       // runAgentChat returns after its assistant has been persisted. The old invoke Promise
       // disappears on renderer reload; this independent notification closes reattached runs.
       try { getWin()?.webContents.send('finalcheck:agent-event', { sessionId, runId: chatAbort.snapshot.runId, seq: ++chatAbort.snapshot.seq, ev: { kind: 'run-settled', outcome } }); } catch { /* renderer may be reloading */ }
-      // 0.34.1：任务跑完 → 任务栏红点 + 气泡音（用户可能在别的窗口/别的应用里）
-      // 只在「正常跑完」时提示；用户自己按停止（stopped）不该再叫他回来。
-      if (outcome === 'ok' || outcome === 'deadline') {
-        try { attention?.markAttention?.(getWin(), 'done', 'FinalCheck：任务已完成'); } catch { /* 提醒失败不影响收尾 */ }
-      }
+      markTaskEnd(outcome === 'ok');
       // 0.29.2：回合收尾即退出 CU 模式（遮罩 + 迷你窗恢复）；下一回合用到桌面操作会重新进入
       void (async () => { try { (await loadDesktopTools())?.computerUse?.endComputerUseSession?.(); } catch { /* ignore */ } })();
     }

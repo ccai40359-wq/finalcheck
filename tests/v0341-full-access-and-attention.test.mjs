@@ -159,12 +159,7 @@ test('0.34.1 ③: 提问与回合结束两处都接了提醒', () => {
   const askIdx = src.indexOf("w.webContents.send('finalcheck:ask-user'");
   assert.ok(askIdx > 0, '必须存在 ask-user 推送');
   assert.match(src.slice(askIdx, askIdx + 400), /markAttention/, '提问时必须点亮任务栏');
-  // 回合收尾：ok/deadline 时要提醒
-  assert.match(src, /outcome === 'ok' \|\| outcome === 'deadline'/, '只在正常完成时提醒');
-  assert.match(src, /markAttention\?\.\(getWin\(\), 'done'/, '回合收尾要点亮任务栏');
-  // 用户点停止（stopped）不该打扰
-  const stopSection = src.indexOf("outcome === 'ok'");
-  assert.ok(stopSection > 0);
+  assert.match(src, /markTaskEnd\(outcome === 'ok'\)/, '回合收尾提醒覆盖正常结束与中断');
 });
 
 test('0.34.1 ③: 窗口获得焦点会清掉红点', () => {
@@ -172,10 +167,10 @@ test('0.34.1 ③: 窗口获得焦点会清掉红点', () => {
   assert.match(idx, /win\.on\('focus'[\s\S]{0,120}clearAttention/, 'focus 要清角标');
 });
 
-test('0.34.1 ③: 声音节流存在（不会连弹两次很吵）', () => {
+test('0.34.1 ③: 提问仍使用系统提示音并抑制重复提醒', () => {
   const src = fs.readFileSync('desktop/src/main/attention.mjs', 'utf8');
-  assert.match(src, /now - lastAt < \d+/, '要有节流窗口');
-  assert.match(src, /SystemSounds\]::Asterisk/, '用系统提示音，不自带音频文件');
+  assert.match(src, /now - lastQuestionAt < 900/);
+  assert.match(src, /SystemAsterisk/);
 });
 
 /* ================= ④ @ 会话引用 ================= */

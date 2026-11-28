@@ -57,6 +57,18 @@ This release makes finding history and waiting on results faster: Edit jumps str
 - **The AI now parallelizes and uses the background proactively**: medium-or-larger tasks get split into 2-5 independent subtasks dispatched as multiple subagents in one reply; long-running work goes straight to the background (per-session concurrency cap raised from 6 to 10) and reports back automatically.
 - **Local model tasks prefer the GPU**: before running local OCR / speech / transcoding it checks the GPU and picks the CUDA / nvenc build when an NVIDIA card is present.
 - **Typing in long sessions no longer lags**: input echo dropped from ~20 ms to ~2.5 ms per keystroke and no longer slows down as the session grows (typing no longer re-renders the whole message tree).
+- **Desktop taskbar notification for finished tasks**: when a task finishes or is interrupted, the Windows taskbar icon shows a yellow dot and FinalCheck plays a short bubble pop (native WinMM audio with a bundled sound file — no PowerShell).
+
+### Fixed
+
+- **Files selected on a phone reach the composer even when uploading takes time** (previously dropped silently after 1.5 seconds).
+- **A phone can retrieve a long-running task's result for ten minutes after completion.**
+- **Background commands that produce a burst of output retain the final lines in the output panel and completion notice.**
+
+### Improved
+
+- Compressing large mobile responses no longer blocks the desktop main thread, and expired task results are released automatically.
+- Reopening an active session avoids redundant snapshots and overlapping status requests on slow connections.
 
 ## [0.34.5] - 2026-11-27
 

@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import SettingsPage from './pages/SettingsPage.jsx';
 import { api } from './lib/ui.jsx';
 import { mergeRunningRun, shouldReloadSessionFromDisk } from './lib/session-restore.mjs';
-import { acceptRunPacket, reattachedRun } from './lib/agent-resume.mjs';
+import { acceptRunPacket, createReattachPoller, reattachedRun } from './lib/agent-resume.mjs';
 import { classifyPacket, isOwnSync, sameQueue, selfOrigin } from './lib/remote-sync.mjs';
 import { filterAskCardsByTrace, hideAskTracesForCards } from './lib/ask-cards.mjs';
 import { applyAgentEvent, mergeTraceIntoEvents } from './lib/process-events.mjs';
@@ -689,15 +689,18 @@ export default function App() {
     runsRef.current.delete(sid);
     inflightRef.current.delete(sid);
     turnOutcomeRef.current.set(sid, outcome);
+    stoppingRef.current.delete(sid);
+    stoppedRef.current.delete(sid);
+    setStoppingIds((prev) => { const next = { ...prev }; delete next[sid]; return next; });
+    askCardsRef.current = askCardsRef.current.filter((c) => c.sessionId !== sid);
+    setAskCards(askCardsRef.current);
     try {
       if (activeIdRef.current === sid) await openSession(sid);
     } finally {
-      setRunningIds((prev) => { const next = { ...prev }; delete next[sid]; return next; });
-      stoppingRef.current.delete(sid);
-      stoppedRef.current.delete(sid);
-      setStoppingIds((prev) => { const next = { ...prev }; delete next[sid]; return next; });
-      askCardsRef.current = askCardsRef.current.filter((c) => c.sessionId !== sid);
-      setAskCards(askCardsRef.current);
+      // The refresh can already have attached a new invocation for the same session.
+      if (!runsRef.current.has(sid) && !inflightRef.current.has(sid)) {
+        setRunningIds((prev) => { const next = { ...prev }; delete next[sid]; return next; });
+      }
     }
   };
 
@@ -705,25 +708,27 @@ export default function App() {
   // reattached runs poll; normal agentChat Promise finalization remains unchanged.
   useEffect(() => {
     if (!y?.agentRunState) return undefined;
-    let cancelled = false;
-    const timer = setInterval(async () => {
-      for (const [sid, run] of runsRef.current) {
-        if (!run.reattached || run.settling) continue;
-        try {
-          const snapshot = unwrapIpc(await y.agentRunState(sid));
-          if (cancelled || runsRef.current.get(sid) !== run) continue;
-          if (!snapshot || snapshot.runId !== run.runId) {
-            await settleReattachedRun(sid, run.runId, 'error');
-          } else if (snapshot.seq >= run.seq) {
-            // Equal seq can still fill a packet lost before the initial query reply was
-            // installed locally. A snapshot older than a received delta must never win.
-            Object.assign(run, snapshot);
-            if (activeIdRef.current === sid) setMessages((prev) => mergeRunningRun(prev, run, { stopped: stoppedRef.current.has(sid) }).messages);
-          }
-        } catch { /* transient query failure is retried; never invent a completed state */ }
+    const poller = createReattachPoller({
+      runs: runsRef.current,
+      read: async (sid, cursor) => unwrapIpc(await y.agentRunState(sid, cursor)),
+      onSettle: settleReattachedRun,
+      onChange: (sid, run, startedStopping) => {
+        if (startedStopping && !stoppedRef.current.has(sid)) {
+          stoppedRef.current.add(sid);
+          stoppingRef.current.add(sid);
+          setStoppingIds((prev) => ({ ...prev, [sid]: Date.now() }));
+        }
+        if (activeIdRef.current !== sid) return;
+        // React can run the updater after another packet arrives. Capture this revision.
+        const revision = { ...run };
+        const stopped = stoppedRef.current.has(sid);
+        setMessages((prev) => mergeRunningRun(prev, revision, { stopped }).messages);
       }
+    });
+    const timer = setInterval(() => {
+      for (const [sid, run] of runsRef.current) void poller.poll(sid, run);
     }, 1000);
-    return () => { cancelled = true; clearInterval(timer); };
+    return () => { poller.dispose(); clearInterval(timer); };
   }, [y]);
 
   // 点某个 Workspace 下的会话：不属于当前项目 → 先切到它所属项目（模型/权限/New Session 跟着走），再打开
