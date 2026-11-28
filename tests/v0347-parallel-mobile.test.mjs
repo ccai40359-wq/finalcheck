@@ -132,7 +132,10 @@ test('手机打开会话：正文一字不动，工具输出 / 思考截短，�
   assert.equal(sess.messages[1].trace[0].result.stdout, big, '不改原对象');
   const ma = src('main/mobile/mobile-access.mjs');
   assert.match(ma, /channel === 'finalcheck:sessions:open' \? async \(\) => slimSessionForPhone/);
-  assert.match(ma, /zlib\.gzip\(buf, \{ level: 6 \}, \(err, gz\)/);
+  // 0.34.8 合并（codex 架构）：大响应压缩统一走可注入的异步 gzip helper——异步不阻塞主进程，失败可回退、可 mock
+  assert.match(ma, /compress = gzip/);
+  assert.match(ma, /await compress\(buf\)/);
+  assert.doesNotMatch(ma, /gzipSync/);
 });
 
 test('手机端：一次解析、打开会话有进度条、长会话只先画最近 30 条', () => {

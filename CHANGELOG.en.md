@@ -8,16 +8,25 @@ Keep each item to one sentence, describe what users actually notice, and avoid i
 
 ## [0.34.8] - 2026-11-28
 
-This release makes the AI align with industry practice before starting work, and adds three guardrails against risky moves.
+This release makes the AI align with industry practice before starting work, adds three guardrails against risky moves, and merges codex's mobile stability fixes.
 
 ### Added
 
 - **Tech choices follow industry practice**: new projects start on the mainstream stack — websites get a Vite + React + TypeScript project instead of bare HTML; fine-tuning follows the HuggingFace + PEFT/LoRA pipeline; scraping uses Playwright; existing projects keep their own stack.
 - **Three guardrails**: estimation questions are answered with estimates only (no more loading an 18GB model into VRAM to answer "how much VRAM"); long-running background tasks are user assets — stopping them requires confirming checkpoints and your approval; unverified conclusions are labeled as speculation and key numbers are re-computed.
+- **Taskbar notification for finished tasks**: when a task finishes or is interrupted, the Windows taskbar icon shows a yellow dot and FinalCheck plays a short bubble pop (native WinMM audio with a bundled sound file — no PowerShell).
 
 ### Fixed
 
 - The compaction scenario is more tolerant of system-prompt growth (test window and fixtures rebalanced).
+- **Files selected on a phone reach the composer even when uploading takes time** (previously dropped silently after 1.5 seconds).
+- **A phone can retrieve a long-running task's result for ten minutes after completion.**
+- **Background commands that produce a burst of output retain the final lines in the output panel and completion notice.**
+
+### Improved
+
+- **Compressing large mobile responses no longer blocks the desktop main thread**, and expired task results are released automatically.
+- **Reopening an active session avoids redundant snapshots and overlapping status requests on slow connections.**
 
 ## [0.34.7] - 2026-11-28
 
@@ -57,18 +66,6 @@ This release makes finding history and waiting on results faster: Edit jumps str
 - **The AI now parallelizes and uses the background proactively**: medium-or-larger tasks get split into 2-5 independent subtasks dispatched as multiple subagents in one reply; long-running work goes straight to the background (per-session concurrency cap raised from 6 to 10) and reports back automatically.
 - **Local model tasks prefer the GPU**: before running local OCR / speech / transcoding it checks the GPU and picks the CUDA / nvenc build when an NVIDIA card is present.
 - **Typing in long sessions no longer lags**: input echo dropped from ~20 ms to ~2.5 ms per keystroke and no longer slows down as the session grows (typing no longer re-renders the whole message tree).
-- **Desktop taskbar notification for finished tasks**: when a task finishes or is interrupted, the Windows taskbar icon shows a yellow dot and FinalCheck plays a short bubble pop (native WinMM audio with a bundled sound file — no PowerShell).
-
-### Fixed
-
-- **Files selected on a phone reach the composer even when uploading takes time** (previously dropped silently after 1.5 seconds).
-- **A phone can retrieve a long-running task's result for ten minutes after completion.**
-- **Background commands that produce a burst of output retain the final lines in the output panel and completion notice.**
-
-### Improved
-
-- Compressing large mobile responses no longer blocks the desktop main thread, and expired task results are released automatically.
-- Reopening an active session avoids redundant snapshots and overlapping status requests on slow connections.
 
 ## [0.34.5] - 2026-11-27
 

@@ -87,7 +87,6 @@ function MobilePopover({ anchor, st, setSt, m, onClose, onOpenSettings }) {
   const left = pair ? Math.max(0, Math.round((pair.expiresAt - now) / 1000)) : 0;
   useEffect(() => {
     if (wantQr && (!pair || left <= 0) && !busy) void newCode();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantQr, left <= 0]);
 
   if (!pos || !st) return null;

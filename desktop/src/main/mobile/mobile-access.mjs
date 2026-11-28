@@ -480,20 +480,20 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
   // 弱网 / 隧道下 JSON 压缩后通常只剩 1/5～1/10：会话历史、配置、大事件都走这里
   async function sendBody(res, status, body, headers, compress = gzip) {
     const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
-    // 合并（0.34.8）：取 codex 的结构（注入式 compress + destroyed/writableEnded 守卫 + content-length），
-    // 并保留 0.34.7 的分层：>64KB 大响应走注入的异步压缩（gzipSync 在主进程同步跑几百毫秒会卡两端），
-    // 1KB~64KB 小体走同步 gzip（省一次 promise 往返）。
+    // 合并（0.34.8）：codex 的结构原样保留——压缩统一走注入的异步 compress（可 mock、失败回退原文），
+    // vary 在提供 compress 且 >1KB 时就设置（无论客户端是否接受 gzip，HTTP 语义如此），
+    // destroyed/writableEnded 守卫 + content-length。0.34.7 的「>64KB 才异步」分层删除：
+    // 同步压缩会绕过失败回退与 mock 测试，故统一走注入的异步 helper。
     let output = buf;
-    if (res.__gz && buf.length > 1024) {
+    if (compress && buf.length > 1024) {
       headers.vary = 'accept-encoding';
-      try {
-        output = buf.length > 64 * 1024
-          ? await compress(buf)
-          : zlib.gzipSync(buf, { level: 6 });
-        headers['content-encoding'] = 'gzip';
-      } catch (error) {
-        log(`[mobile] gzip 失败，发送原始内容：${error?.message || error}`);
-        output = buf;
+      if (res.__gz) {
+        try {
+          output = await compress(buf);
+          headers['content-encoding'] = 'gzip';
+        } catch (error) {
+          log(`[mobile] gzip 失败，发送原始内容：${error?.message || error}`);
+        }
       }
     }
     if (res.destroyed || res.writableEnded) return;
@@ -548,8 +548,8 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
       file = path.join(staticDir, 'assets', rel);
       cache = 'public, max-age=31536000, immutable';
     } else return false;
-    const handle = await fs.promises.open(file, 'r').catch(() => null);
-    if (!handle) {
+    const fh = await fs.promises.open(file, 'r').catch(() => null);
+    if (!fh) {
       if (route.startsWith('/assets/')) return false;
       res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('手机网页还没打包：在 desktop 目录运行 node scripts/build-mobile.mjs');
@@ -561,12 +561,12 @@ export function createMobileAccess({ dataRoot, staticDir, configFile, log = () =
     let body, revision;
     try {
       if (res.__gz && compressible) {
-        const stat = await handle.stat({ bigint: true });
+        const stat = await fh.stat({ bigint: true });
         revision = `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
       }
-      body = await handle.readFile();
+      body = await fh.readFile();
     } finally {
-      await handle.close();
+      await fh.close();
     }
     await sendBody(res, 200, body, headers, compressible ? (buf) => compressedAsset(file, revision, buf) : null);
     return true;
