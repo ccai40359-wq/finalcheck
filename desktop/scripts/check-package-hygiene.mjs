@@ -86,6 +86,24 @@ if (manifest?.name !== 'finalcheck-desktop'
   packageShape.push(`[打包结构] ${MANIFEST_PATH} —— 需要可读取的 finalcheck-desktop 清单和有效的版本号`);
 }
 
+// 2026-11-28 现场事故（第二次了，0.29.0 也踩过同一坑）：
+// desktop/resources/gitbash-full/ 是 .gitignore 的本地资源（410MB、9293 个文件），
+// git worktree 里没有它 → electron-builder 只打一行 `file source doesn't exist` 警告就继续，
+// 打出来的包从 249MB 缩到 121MB，装上去 bash 相关功能全废，而我们只看「exe 生成了」就发了版。
+// 所以：gitbash 必须在包里，缺了就是残包，直接判失败。
+const GITBASH_MARKERS = [
+  'resources/gitbash-full/usr/bin/bash.exe',
+  'resources/gitbash-full/bin/bash.exe',
+];
+const hasGitbash = GITBASH_MARKERS.some((rel) => entries.get(rel)?.isFile());
+if (!hasGitbash) {
+  packageShape.push(
+    '[残包] resources/gitbash-full/ —— 安装包缺 gitbash（410MB）。'
+    + '通常是打包目录里没有 desktop/resources/gitbash-full/（worktree 不带它、或 fetch 没跑）：'
+    + '先把本机 gitbash-full 拷进 desktop/resources/ 再重打。'
+  );
+}
+
 const forbidden = [];
 const longPaths = [];
 for (const rel of entries.keys()) {

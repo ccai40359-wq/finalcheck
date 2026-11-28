@@ -25,6 +25,9 @@ function writeFixture(root, rel, contents = 'test fixture') {
 function writePackageFixture(root) {
   writeFixture(root, 'FinalCheck.exe', 'MZ');
   writeFixture(root, manifestPath, JSON.stringify(manifest));
+  // 2026-11-28：gitbash 是「完整包」的必备件（缺了就是 121MB 残包），
+  // 所以正常包 fixture 必须含它，否则所有正例都会因为残包检查而变红。
+  writeFixture(root, 'resources/gitbash-full/usr/bin/bash.exe', 'MZ');
 }
 
 function check(root, ...args) {
@@ -175,4 +178,31 @@ test('package hygiene still accepts a clean package (no test bench shipped)', (t
   const result = check(root, root);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /OK：打包结构及路径符合要求/, result.stdout);
+});
+
+/* ---------------- 2026-11-28：缺 gitbash = 残包（0.29.0 与 0.34.8 都踩过） ----------------
+ * 为什么这条要有测试：gitbash-full 是 .gitignore 里的本地资源（410MB、9293 文件），
+ * 在 git worktree 里根本不存在；electron-builder 只打一行 `file source doesn't exist` 警告，
+ * 照样产出 121MB 的 exe（完整包 249MB）。我上次就是在 worktree 里打的包，
+ * 只看「exe 生成了、版本号对了」就准备发版 —— 用户装上去 bash 全废。
+ * 反例价值：exe 在、清单在、路径也都合法，只有这条检查能看出来。 */
+test('package hygiene rejects an installer built without gitbash-full', (t) => {
+  const root = tempRoot(t);
+  writeFixture(root, 'FinalCheck.exe', 'MZ');
+  writeFixture(root, manifestPath, JSON.stringify(manifest));
+  // 不放 resources/gitbash-full/**：模拟在 worktree 里直接打包的残包
+  const result = check(root, root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /\[残包\] resources\/gitbash-full\//, result.stderr);
+  assert.match(result.stderr, /先把本机 gitbash-full 拷进 desktop\/resources\/ 再重打/, result.stderr);
+});
+
+test('package hygiene accepts either the usr/bin or bin bash layout', (t) => {
+  // Git for Windows / MSYS2 两种布局都存在过；任一命中即认为 gitbash 在包里
+  const root = tempRoot(t);
+  writeFixture(root, 'FinalCheck.exe', 'MZ');
+  writeFixture(root, manifestPath, JSON.stringify(manifest));
+  writeFixture(root, 'resources/gitbash-full/bin/bash.exe', 'MZ');
+  const result = check(root, root);
+  assert.equal(result.status, 0, result.stderr);
 });
