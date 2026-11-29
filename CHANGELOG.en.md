@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.0] - 2026-11-29
+
+This release makes the AI work more like a senior engineer leading the job: opinionated, well-judged, and brief.
+
+### Improved
+
+- **Recommendations commit to one answer**: asked "which database / framework", it recommends one and says why, with at most one line on the alternative, instead of "pick A or B".
+- **Effort matches the request**: "write a small tool" now gets one working script plus one run proving it works, not a full test suite and undo log; the same task went from 3m22s and 34 tool calls to 56s and 8.
+- **No more blind visual testing for websites**: when the model can't see images, it checks that pages load without errors and key sections are present, then hands them to you, instead of writing pixel-analysis and contrast scripts; a three-page site went from 7.5 min / 88 tool calls to 4.5 min / 44, still a Vite + React + TypeScript project.
+- **Reports lead with the result**: the first sentence says what was done or what the conclusion is; small jobs are reported in a few lines, without pages of headings and feature lists.
+- **Numbers are read with their meaning first**: when judging memory it separates "actually used by processes" from "cache that still occupies physical RAM"; when you push back it re-checks the facts — holds its ground with evidence if it was right, corrects itself once if it was wrong, no flip-flopping.
+- **New projects stay inside the project**: scaffolding goes into the current project folder (a subfolder if it isn't empty), never outside it.
+
 ## [0.34.9] - 2026-11-29
 
 This release fixes something invisible: when the AI loaded a methodology skill, the timeline row had no name at all.
