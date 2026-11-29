@@ -123,5 +123,5 @@
 <line x1="822" y1="562" x2="1118" y2="562" stroke="#24242a"/>
 <text x="822" y="581" font-family="'Cascadia Mono','Cascadia Code',Consolas,monospace" font-size="10.5" font-weight="400" fill="#62616a" text-anchor="start" >local-first · restricted token · Apache-2.0</text>
 <text x="60" y="632" font-family="'Segoe UI Variable Display','Segoe UI','Microsoft YaHei UI','Microsoft YaHei','PingFang SC',sans-serif" font-size="11" font-weight="400" fill="#62616a" text-anchor="start" >Apache-2.0 · Windows desktop + CLI · English &amp; 中文</text>
-<text x="1140" y="632" font-family="'Segoe UI Variable Display','Segoe UI','Microsoft YaHei UI','Microsoft YaHei','PingFang SC',sans-serif" font-size="11" font-weight="400" fill="#62616a" text-anchor="end" >github.com/ccai40359-wq/finalcheck</text>
+<text x="1140" y="632" font-family="'Segoe UI Variable Display','Segoe UI','Microsoft YaHei UI','Microsoft YaHei','PingFang SC',sans-serif" font-size="11" font-weight="400" fill="#62616a" text-anchor="end" >github.com/seaninai/finalcheck</text>
 </svg>

@@ -21,7 +21,7 @@
 <text x="468" y="340" font-family="'Segoe UI Variable Display','Segoe UI','Microsoft YaHei UI','Microsoft YaHei','PingFang SC',sans-serif" font-size="44" font-weight="400" fill="#ecc78e" text-anchor="start" >终检</text>
 <text x="98" y="392" font-family="'Segoe UI Variable Display','Segoe UI','Microsoft YaHei UI','Microsoft YaHei','PingFang SC',sans-serif" font-size="24" font-weight="400" fill="#c9c8cc" text-anchor="start" >Pre-flight check for AI-written code.</text>
 <text x="98" y="428" font-family="'Segoe UI Variable Display','Segoe UI','Microsoft YaHei UI','Microsoft YaHei','PingFang SC',sans-serif" font-size="18" font-weight="400" fill="#8f8e96" text-anchor="start" >11 dimensions · file:line evidence · one verdict</text>
-<text x="98" y="560" font-family="'Cascadia Mono','Cascadia Code',Consolas,monospace" font-size="16" font-weight="400" fill="#62616a" text-anchor="start" >github.com/ccai40359-wq/finalcheck</text>
+<text x="98" y="560" font-family="'Cascadia Mono','Cascadia Code',Consolas,monospace" font-size="16" font-weight="400" fill="#62616a" text-anchor="start" >github.com/seaninai/finalcheck</text>
 <g filter="url(#ssh)">
 <rect x="800" y="136" width="380" height="284" rx="16" fill="#1e1e23" stroke="#2c2c33"/></g>
 <circle cx="822" cy="160" r="4" fill="#3a3a42"/><circle cx="836" cy="160" r="4" fill="#3a3a42"/><circle cx="850" cy="160" r="4" fill="#3a3a42"/>

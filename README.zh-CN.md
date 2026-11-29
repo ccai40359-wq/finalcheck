@@ -1,6 +1,6 @@
 <img src="docs/assets/hero.webp" alt="FinalCheck 终检" width="100%">
 
-[![CI](https://github.com/ccai40359-wq/finalcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/ccai40359-wq/finalcheck/actions/workflows/ci.yml)
+[![CI](https://github.com/seaninai/finalcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/seaninai/finalcheck/actions/workflows/ci.yml)
 ![tests](https://img.shields.io/badge/tests-2456%20passing-brightgreen)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
@@ -44,7 +44,7 @@ npm 包 `finalcheck` 目前是占位包，只打印用法；真正的命令行�
 
 ## 下载
 
-Windows 安装包：[Releases](https://github.com/ccai40359-wq/finalcheck/releases/latest)
+Windows 安装包：[Releases](https://github.com/seaninai/finalcheck/releases/latest)
 
 1. 下载最新版里的 `fc-setup-<version>.exe`
 2. 双击安装，可以自己选安装目录（会建桌面快捷方式）
@@ -57,14 +57,14 @@ Windows 安装包：[Releases](https://github.com/ccai40359-wq/finalcheck/releas
 
 **安装版**
 
-1. 从 [Releases](https://github.com/ccai40359-wq/finalcheck/releases) 下载最新的 `fc-setup-<version>.exe`。
+1. 从 [Releases](https://github.com/seaninai/finalcheck/releases) 下载最新的 `fc-setup-<version>.exe`。
 2. 打开后进 **设置 → 模型设置**，填一个 OpenAI 兼容网关（以 `/v1` 结尾的 Base URL、API Key、模型名）。
 3. 选一个工作区（文件夹），选定档位，开一个会话。
 
 **从源码跑**
 
 ```bash
-git clone https://github.com/ccai40359-wq/finalcheck
+git clone https://github.com/seaninai/finalcheck
 cd finalcheck
 npm ci
 cd desktop && npm ci && npm run setup:sqlite
@@ -194,7 +194,7 @@ tests/        node:test 测试（当前 2456 项全绿）
 
 ## 作者
 
-**Sean** — [github.com/ccai40359-wq](https://github.com/ccai40359-wq) · 仓库：[finalcheck](https://github.com/ccai40359-wq/finalcheck)
+**Sean** — [github.com/seaninai](https://github.com/seaninai) · 仓库：[finalcheck](https://github.com/seaninai/finalcheck)
 
 ## 许可证
 

@@ -1,6 +1,6 @@
 <img src="docs/assets/hero.webp" alt="FinalCheck — pre-flight check for code" width="100%">
 
-[![CI](https://github.com/ccai40359-wq/finalcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/ccai40359-wq/finalcheck/actions/workflows/ci.yml)
+[![CI](https://github.com/seaninai/finalcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/seaninai/finalcheck/actions/workflows/ci.yml)
 ![tests](https://img.shields.io/badge/tests-2456%20passing-brightgreen)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
@@ -53,7 +53,7 @@ The npm package `finalcheck` is currently a placeholder that prints usage; the r
 
 ### Installed build
 
-1. Download the latest `fc-setup-<version>.exe` from [Releases](https://github.com/ccai40359-wq/finalcheck/releases/latest).
+1. Download the latest `fc-setup-<version>.exe` from [Releases](https://github.com/seaninai/finalcheck/releases/latest).
 2. Run it and pick the install folder (a desktop shortcut is included).
 3. On first launch open **Settings → Model settings** and add an OpenAI-compatible gateway (Base URL / API key / model).
 4. Later versions update themselves from the same Releases page.
@@ -63,7 +63,7 @@ The build is not code-signed yet, so Windows SmartScreen may show "unrecognized 
 ### From source
 
 ```bash
-git clone https://github.com/ccai40359-wq/finalcheck
+git clone https://github.com/seaninai/finalcheck
 cd finalcheck
 npm ci
 cd desktop && npm ci && npm run setup:sqlite
@@ -211,7 +211,7 @@ Early but real: the engine, the desktop app, tiered gates, agent workflows (DAG 
 
 ## Author
 
-**Sean** — [github.com/ccai40359-wq](https://github.com/ccai40359-wq) · repository: [finalcheck](https://github.com/ccai40359-wq/finalcheck)
+**Sean** — [github.com/seaninai](https://github.com/seaninai) · repository: [finalcheck](https://github.com/seaninai/finalcheck)
 
 ## License
 
