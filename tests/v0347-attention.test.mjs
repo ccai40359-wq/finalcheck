@@ -61,9 +61,10 @@ test('a question uses a red overlay, terminal events set the stamped icon and qu
   });
 
   let focused = true;
-  const icons = [], overlays = [];
+  const icons = [], overlays = [], identities = [];
   const win = {
     setIcon: image => icons.push(image.filename),
+    setAppDetails: ({ appId }) => identities.push({ appId, icon: icons.at(-1) }),
     setOverlayIcon: (image, label) => overlays.push({ image, label }),
     isVisible: () => true,
     isFocused: () => focused,
@@ -72,6 +73,8 @@ test('a question uses a red overlay, terminal events set the stamped icon and qu
   const tick = () => new Promise(setImmediate);
   const ended = path.join(appDir, 'build', 'icon-task-ended.png');
   const normal = path.join(appDir, 'build', 'icon.png');
+  configureTaskbarWindow(win);
+  const baseId = identities[0].appId;
   // The actual focus handler uses a separately bundled copy of the module.
   const focusHandler = await import('../desktop/src/main/attention.mjs?focus-handler');
   assert.equal(markAttention(win, 'question'), true);
@@ -85,6 +88,10 @@ test('a question uses a red overlay, terminal events set the stamped icon and qu
   assert.equal(markAttention(win, 'done'), true);
   focusHandler.clearAttention(win);
   assert.deepEqual(icons, [ended, ended, normal]);
+  assert.deepEqual(identities.slice(1), [
+    { appId: baseId + '.Notice', icon: ended },
+    { appId: baseId, icon: normal }
+  ]);
   assert.deepEqual(loaded, [ended, normal]);
   assert.deepEqual(overlays.slice(1), Array(3).fill({ image: null, label: '' }));
 

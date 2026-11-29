@@ -15,7 +15,7 @@ let playSoundW;
 let soundQueue = Promise.resolve();
 let lastQuestionAt = -Infinity;
 const icons = new Map();
-const configuredWindows = new WeakSet();
+const taskbarIdentity = Symbol.for('FinalCheck.attention.taskbarIdentity');
 // markAttention is loaded from the engine tree and clearAttention from the desktop bundle.
 const hasTaskIcon = Symbol.for('FinalCheck.attention.hasTaskIcon');
 
@@ -23,11 +23,21 @@ export function configureTaskbarWindow(win) {
   if (process.platform !== 'win32' || !process.versions.electron || !win || win.isDestroyed?.()) return;
   // Explorer may keep the original icon cached across launches under a shared ID.
   // Keep the running window independent so its dynamic icon is displayed.
-  if (configuredWindows.has(win)) return;
+  if (win[taskbarIdentity]) return;
   try {
-    win.setAppDetails({ appId: TASKBAR_WINDOW_APP_ID + randomUUID() });
-    configuredWindows.add(win);
+    const appId = TASKBAR_WINDOW_APP_ID + randomUUID();
+    win.setAppDetails({ appId });
+    win[taskbarIdentity] = { appId, badged: false };
   } catch { /* Taskbar unavailable. */ }
+}
+
+function refreshTaskbarIdentity(win, badged) {
+  const identity = win[taskbarIdentity];
+  if (!identity || identity.badged === badged) return;
+  // The shell may cache a group's first icon. Register the notification
+  // identity only after the window already has its notification artwork.
+  win.setAppDetails({ appId: identity.appId + (badged ? '.Notice' : '') });
+  identity.badged = badged;
 }
 
 function playNativeSound(question) {
@@ -78,6 +88,7 @@ function restoreTaskIcon(win) {
   if (!win[hasTaskIcon]) return;
   try {
     win.setIcon(cachedIcon('icon.png'));
+    refreshTaskbarIdentity(win, false);
     delete win[hasTaskIcon];
   } catch { /* Retry on the next focus if the window still exists. */ }
 }
@@ -101,6 +112,7 @@ export function markAttention(win, kind = 'question', description = '', opts = {
       // completion dot at the bottom right by using the already-badged FC icon.
       win.setIcon(cachedIcon('icon-task-ended.png'));
       win[hasTaskIcon] = true;
+      refreshTaskbarIdentity(win, true);
     }
     marked = true;
   } catch { /* The sound can still play if Explorer is restarting. */ }
