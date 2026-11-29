@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runAgentTurn, turnIntent, dispatchNote, DISPATCH_NOTE, SOLO_NUDGE_CALLS, getSystemPromptParts } from '../desktop/src/main/agent-service.mjs';
+import { runAgentTurn, SOLO_NUDGE_CALLS, getSystemPromptParts } from '../desktop/src/main/agent-service.mjs';
 import { createBgTaskManager } from '../desktop/src/main/bg-tasks.mjs';
 import { parseGpuCsv, gpuLine } from '../desktop/src/main/gpu-info.mjs';
 import { runtimeEnvNote } from '../desktop/src/main/ipc/ipc-agent.mjs';
@@ -18,65 +18,7 @@ const sse = (chunks) => new Response(
 const calls = (list) => sse([{ choices: [{ delta: { tool_calls: list.map(([name, args], index) => ({ index, id: `c${index}-${Math.random().toString(36).slice(2, 7)}`, function: { name, arguments: JSON.stringify(args) } })) } }] }]);
 const say = (text) => sse([{ choices: [{ delta: { content: text } }] }]);
 
-test('意图：要动手的才分工，提问 / 做计划 / 「先别动」照旧直接答', () => {
-  const doIt = ['帮我全面梳理这个项目：每个模块干什么、有没有 bug', 'src/calc.js 有 bug：sum 返回不对。修好它', '统计 sales.csv 里每个月的销售额，写成 summary.md', '新建 hello.py 打印 hi 并运行', '能不能帮我修一下这个报错', '你可以开始了', '把 source.mp4 用显卡转码成 720p'];
-  const ask = ['我显卡能做什么', 'qlora是什么，你回答我', '帮我规划一下用显卡练 llm', '今天几号', '这段代码写得对吗？', '给出迁移的分步计划。先不要改任何代码，只给计划。', '为什么手机切会话这么慢'];
-  for (const s of doIt) assert.equal(turnIntent(s), 'do', s);
-  for (const s of ask) assert.equal(turnIntent(s), 'ask', s);
-  assert.equal(dispatchNote('今天几号'), null);
-  assert.match(dispatchNote('帮我写三个脚本'), /同一次回复里派多个 spawn_agent 并行/);
-});
-
-// 0.35.1：提醒接在每条用户消息正文末尾（对齐 Claude Code 的 <system-reminder>），每轮重建一字不差
-test('回合提醒：dev 轨要动手 → 用户消息末尾带分工提醒；提问只带事实提醒；审计轨不带分工', async () => {
-  const bodies = [];
-  const fetchImpl = async (_u, init) => { bodies.push(JSON.parse(init.body)); return say('好'); };
-  const tools = { spawn_agent: async () => ({ ok: true }) };
-  const ask = '帮我在 tools/ 下写三个独立的数据脚本并各自跑通';
-  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: [{ role: 'user', content: ask }] });
-  const last = bodies[0].messages.at(-1);
-  assert.equal(last.role, 'user', '最后一条仍是用户消息（不插额外的 system 消息）');
-  assert.equal(last.content, `${ask}\n\n${DISPATCH_NOTE}`, '提醒接在正文末尾');
-  assert.ok(!bodies[0].messages.slice(1).some((m) => m.role === 'system' && /system-reminder/.test(m.content)), '不插中途 system 消息');
-  bodies.length = 0;
-  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: [{ role: 'user', content: 'qlora 是什么？' }] });
-  const q = bodies[0].messages.at(-1).content;
-  assert.ok(!q.includes(DISPATCH_NOTE), '提问不带调度');
-  assert.match(q, /<system-reminder>[\s\S]*写明「推测」/, '提问带事实提醒');
-  bodies.length = 0;
-  await runAgentTurn({ config: cfg(), roleMode: 'audit', tools, fetchImpl, messages: [{ role: 'user', content: '帮我写三个脚本' }] });
-  assert.ok(!bodies[0].messages.at(-1).content.includes('spawn_agent 并行'), '审计轨不带分工');
-  bodies.length = 0;
-  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools: {}, fetchImpl, messages: [{ role: 'user', content: ask }] });
-  assert.equal(bodies[0].messages.at(-1).content, ask, '子代理（没有 spawn_agent）不带提醒');
-});
-
-test('回合提醒：每轮重建时历史里的提醒一字不差（前缀缓存不断），「先别动」一直有效到放行', async () => {
-  const bodies = [];
-  const fetchImpl = async (_u, init) => { bodies.push(JSON.parse(init.body)); return say('好'); };
-  const tools = { spawn_agent: async () => ({ ok: true }) };
-  const h1 = [{ role: 'user', content: '先别动，给我个迁移计划' }];
-  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: h1 });
-  const h2 = [...h1, { role: 'assistant', content: '计划：…' }, { role: 'user', content: '第二步怎么做？' }];
-  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: h2 });
-  const h3 = [...h2, { role: 'assistant', content: '…' }, { role: 'user', content: '开始吧' }];
-  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: h3 });
-  const [r1, r2, r3] = bodies.map((b) => b.messages);
-  assert.deepEqual(r2.slice(0, r1.length), r1, '第 2 轮的前缀与第 1 轮完全一致');
-  assert.deepEqual(r3.slice(0, r2.length), r2, '第 3 轮的前缀与第 2 轮完全一致');
-  assert.match(r2.at(-1).content, /先别动手 \/ 只要计划/, '「先别动」之后的提问继续按先别动处理');
-  assert.match(r3.at(-1).content, /这条要你动手/, '「开始吧」放行');
-});
-
-test('回合提醒：定时唤醒 / 后台结果走自动提醒；回合中途注入的不带', async () => {
-  const { turnReminder } = await import('../desktop/src/main/agent-service.mjs');
-  assert.match(turnReminder('【定时唤醒】这是你之前用 schedule_wakeup 设的检查').note, /系统自动送来的/);
-  assert.match(turnReminder('（后台任务已结束，请查看结果并继续）').note, /系统自动送来的/);
-  assert.equal(turnReminder('【后台任务完成】bg-1 命令已完成').note, null);
-  assert.equal(turnReminder('【Steer】顺便看下日志').note, null);
-});
-
-test('一个人串行做了 8 次工具还没分工 → 提醒一次；派过子代理就不提', async () => {
+test('连续做了 8 次工具时提醒一次，按当前授权决定是否并行', async () => {
   let n = 0;
   const bodies = [];
   const fetchImpl = async (_u, init) => {
@@ -87,7 +29,7 @@ test('一个人串行做了 8 次工具还没分工 → 提醒一次；派过子
   const tools = { spawn_agent: async () => ({ ok: true }), read_file: async () => ({ ok: true, content: 'x' }) };
   await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: [{ role: 'user', content: '帮我梳理这个项目的每个模块' }] });
   const last = bodies.at(-1).messages;
-  const nudges = last.filter((m) => typeof m.content === 'string' && m.content.includes('还没有分工'));
+  const nudges = last.filter((m) => typeof m.content === 'string' && m.content.includes('仅当用户已授权执行、允许分工'));
   assert.equal(nudges.length, 1, '一回合只提醒一次');
 });
 

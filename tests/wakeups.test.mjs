@@ -164,42 +164,33 @@ test('存储：坏档要备份成 .bad 并按空列表继续（不能让调度�
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-/* ---------------- ⑨ 调度器：先推进再通知，不重复狂刷 ---------------- */
+/* ---------------- ⑨ 调度器持久投递 ---------------- */
 
-test('调度器：到点只触发一次，且先推进时间再通知（通知抛错也不会重复刷）', async () => {
+test('调度器保留投递失败的到期时间，且后续到期任务仍可入队', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'fc-wakeup-sched-'));
-  const fired = [];
+  const sched = await import('../desktop/src/main/wakeup-scheduler.mjs');
+  const initial = Date.now() - 1000;
   try {
-    const sched = await import('../desktop/src/main/wakeup-scheduler.mjs');
-    // 造一条「已经到期」的任务
-    sched.__setItemsForTest([{
-      id: 'due1', sessionId: 's1', prompt: '看进度',
-      nextAt: Date.now() - 1000, intervalMs: 60_000, repeat: 1, enabled: true
-    }]);
-    await sched.startScheduler({ getDataRoot: () => dir, skipLoad: true, onDue: (it) => { fired.push(it.id); throw new Error('renderer down'); } });
-    // 启动时立刻 tick 一次
-    await new Promise((r) => setTimeout(r, 50));
-    assert.equal(fired.length, 1, '到点必须触发一次');
-    // 关键：通知抛错之后，任务时间已经推进过 → 再次 tick 不会重复触发同一条
-    await sched.tick(Date.now() + 10);
-    assert.equal(fired.length, 1, '同一任务不得重复触发（否则会静默烧额度）');
-    sched.stopScheduler();
-    // 无限重复任务推进后，下次到期在未来
-    sched.__setItemsForTest([{
-      id: 'rep', sessionId: 's1', prompt: 'p', nextAt: Date.now() - 1000, intervalMs: 60_000, repeat: REPEAT_FOREVER, enabled: true
-    }]);
-    sched.stopScheduler();
-    sched.__setItemsForTest([{
-      id: 'rep', sessionId: 's1', prompt: 'p', nextAt: Date.now() - 1000, intervalMs: 60_000, repeat: REPEAT_FOREVER, enabled: true
-    }]);
-    await sched.startScheduler({ getDataRoot: () => dir, skipLoad: true, onDue: () => {} });
-    await new Promise((r) => setTimeout(r, 50));
-    const after = sched.listWakeups().find((x) => x.id === 'rep');
-    assert.ok(after.nextAt > Date.now(), '重复任务的 nextAt 必须推到未来');
-    assert.equal(after.runCount, 1);
-    sched.stopScheduler();
-  } finally { sched_stop(); rmSync(dir, { recursive: true, force: true }); }
-  function sched_stop() { /* 兜底：确保定时器被清掉 */ }
+    sched.__setItemsForTest([
+      { id: 'retry', sessionId: 's1', prompt: '看进度', nextAt: initial, intervalMs: 60_000, repeat: 1, enabled: true },
+      { id: 'repeat', sessionId: 's2', prompt: 'p', nextAt: initial + 1, intervalMs: 60_000, repeat: REPEAT_FOREVER, enabled: true }
+    ]);
+    const fired = [];
+    let failFirst = true;
+    await sched.startScheduler({ getDataRoot: () => dir, skipLoad: true, onDue: async (item) => {
+      fired.push([item.id, item.nextAt]);
+      assert.equal(sched.listWakeups().find((row) => row.id === item.id)?.nextAt, item.nextAt);
+      if (item.id === 'retry' && failFirst) throw new Error('storage unavailable');
+    } });
+    await sched.tick();
+    assert.deepEqual(fired, [['retry', initial], ['repeat', initial + 1]]);
+    assert.equal(sched.listWakeups().find((row) => row.id === 'retry')?.nextAt, initial);
+    assert.ok(sched.listWakeups().find((row) => row.id === 'repeat').nextAt > Date.now());
+    failFirst = false;
+    await sched.tick();
+    assert.deepEqual(fired.at(-1), ['retry', initial]);
+    assert.equal(sched.listWakeups().some((row) => row.id === 'retry'), false);
+  } finally { sched.stopScheduler(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('调度器：停用/删除/一键全停都生效', async () => {
@@ -207,6 +198,7 @@ test('调度器：停用/删除/一键全停都生效', async () => {
   try {
     const sched = await import('../desktop/src/main/wakeup-scheduler.mjs');
     await sched.startScheduler({ getDataRoot: () => dir, skipLoad: true, onDue: () => {} });
+    await sched.tick();
     sched.__setItemsForTest([
       { id: 'a', sessionId: 's1', prompt: 'p', nextAt: 9999, intervalMs: 60000, repeat: 0, enabled: true },
       { id: 'b', sessionId: 's2', prompt: 'q', nextAt: 9999, intervalMs: 60000, repeat: 0, enabled: true }

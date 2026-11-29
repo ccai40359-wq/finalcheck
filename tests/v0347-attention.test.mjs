@@ -4,14 +4,31 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { markAttention, clearAttention } from '../desktop/src/main/attention.mjs';
+import { markAttention, clearAttention, configureTaskbarWindow } from '../desktop/src/main/attention.mjs';
 
 test('headless processes leave the window and audio alone', () => {
   let calls = 0;
-  const win = { setIcon() { calls++; }, setOverlayIcon() { calls++; } };
+  const win = { setIcon() { calls++; }, setOverlayIcon() { calls++; }, setAppDetails() { calls++; } };
   assert.equal(markAttention(win, 'done'), false);
   clearAttention(win);
+  configureTaskbarWindow(win);
   assert.equal(calls, 0);
+});
+
+test('Windows main windows share a stable taskbar identity separate from the installed shortcut', {
+  skip: process.platform !== 'win32'
+}, (t) => {
+  Object.defineProperty(process.versions, 'electron', { value: 'test', configurable: true });
+  t.after(() => { delete process.versions.electron; });
+
+  const details = [];
+  configureTaskbarWindow({ setAppDetails: options => details.push(options) });
+  configureTaskbarWindow({ setAppDetails: options => details.push(options) });
+  configureTaskbarWindow({ isDestroyed: () => true, setAppDetails: options => details.push(options) });
+  assert.deepEqual(details, [
+    { appId: 'com.finalcheck.terminal.MainWindow' },
+    { appId: 'com.finalcheck.terminal.MainWindow' }
+  ]);
 });
 
 test('a question uses a red overlay, terminal events set the stamped icon and queue distinct complete pops', {
@@ -101,6 +118,16 @@ test('a question uses a red overlay, terminal events set the stamped icon and qu
   played[2].finish(null, 1);
   await tick();
   assert.equal(played.length, 3);
+
+  const unresolvedQuestion = overlays.at(-1);
+  const overlayChanges = overlays.length;
+  assert.equal(markAttention(win, 'done', '', { preserveQuestion: true, sound: false }), true);
+  assert.equal(icons.at(-1), ended);
+  assert.equal(overlays.length, overlayChanges);
+  assert.equal(overlays.at(-1), unresolvedQuestion);
+  focusHandler.clearAttention(win);
+  assert.equal(icons.at(-1), normal);
+  assert.deepEqual(overlays.at(-1), { image: null, label: '' });
 
   // Explorer overlay failures must not prevent changing/restoring the base icon.
   win.setOverlayIcon = () => { throw new Error('overlay unavailable'); };

@@ -208,11 +208,6 @@ export default function App() {
   const pumpingRef = useRef(false);   // 正在消费队首 → 防止 effect 在 runningIds 落定前重复派发
   const turnOutcomeRef = useRef(new Map()); // sid → 上一轮收尾类型（ok/stopped/error）：stopped/error 不自动发队列
   const inflightRef = useRef(new Set()); // 仍在 send 里的会话：回合收尾前不自动发下一条（防旧 finally 清掉新一轮状态）
-  // 0.32.7：当前这一轮是不是"无人值守回合"（定时唤醒触发）。
-  // 存 sessionId 而非布尔：只有"这一轮确实属于这个会话"才传 unattended，
-  // 避免时序混乱把普通回合也当成无人值守（那会让手打消息也突然要审批）。
-  const unattendedRoundRef = useRef(null);
-  // 0.32.7：定时唤醒到点就是模拟用户发一条消息，不需要特殊模式（审批闸本身即护栏）。
   const jumpingRef = useRef(false);   // 平滑回到底部动画中：滚动事件不要重新弹出箭头
   const [queueBySession, setQueueBySession] = useState({}); // 会话 id → 待发消息 FIFO：[{id,text,pasted,previews}]（必须先于 queueItems 声明）
   const busy = !!runningIds[activeId];
@@ -597,8 +592,8 @@ export default function App() {
   };
   // 切项目不再走「先停掉所有回合」：主进程按会话所属项目继续跑，切 Workspace 只换 UI 视角
   // projectId：这条会话所属项目（跨项目点会话时先 select 再 open，刷新缓存也落到该项目）
-  const openSession = async (id, projectId = null) => {
-    if (!y) return;
+  const openSession = async (id, projectId = null, { stayOnCurrent = false } = {}) => {
+    if (!y || (stayOnCurrent && (activeIdRef.current !== id || pageRef.current !== 'chat'))) return;
     // 这条会话已经激活且本进程还在跑这一回合：不再从磁盘重建（否则磁盘 pending 副本
     // 会和内存实时副本叠成两份，pending assistant 还会被误标「已停止」）。
     if (!shouldReloadSessionFromDisk({
@@ -629,6 +624,7 @@ export default function App() {
       let s = unwrapIpc(await diskFirst);
       // 有回合在跑：在快照之后重读存档（并发读到的那份可能比快照旧）；很短的回合也可能在两次之间结束，同样靠这次重读
       if (queriedRun) s = unwrapIpc(await y.sessions.open(id));
+      if (stayOnCurrent && (activeIdRef.current !== id || pageRef.current !== 'chat')) return;
       // 归属：调用方传入的项目 → 会话缓存里的目录登记 → 当前项目（老会话/未登记时兜底）
       rememberSessionProject(projectId || projectIdOfSession(s.id) || activeProjectIdRef.current);
       setActiveId(s.id);
@@ -684,7 +680,7 @@ export default function App() {
   const attachRemoteRun = (sid) => {
     if (!sid || attachingRef.current.has(sid) || pageRef.current !== 'chat') return;
     attachingRef.current.add(sid);
-    void openSession(sid).finally(() => { attachingRef.current.delete(sid); });
+    void openSession(sid, null, { stayOnCurrent: true }).finally(() => { attachingRef.current.delete(sid); });
   };
 
   const settleReattachedRun = async (sid, runId, outcome = 'error') => {
@@ -701,7 +697,7 @@ export default function App() {
     askCardsRef.current = askCardsRef.current.filter((c) => c.sessionId !== sid);
     setAskCards(askCardsRef.current);
     try {
-      if (activeIdRef.current === sid) await openSession(sid);
+      if (activeIdRef.current === sid) await openSession(sid, null, { stayOnCurrent: true });
     } finally {
       // The refresh can already have attached a new invocation for the same session.
       if (!runsRef.current.has(sid) && !inflightRef.current.has(sid)) {
@@ -1037,7 +1033,7 @@ export default function App() {
       if (who === 'settle-reattached') { void settleReattachedRun(sid, p.runId, ev.outcome); return; }
       if (who === 'remote-settled' || who === 'mark-idle') {
         setRunningIds((prev) => { if (!prev[sid]) return prev; const n = { ...prev }; delete n[sid]; return n; });
-        if (who === 'remote-settled' && pageRef.current === 'chat') void openSession(sid);
+        if (who === 'remote-settled') void openSession(sid, null, { stayOnCurrent: true });
         return;
       }
       if (who === 'attach') { attachRemoteRun(sid); return; }
@@ -1217,65 +1213,10 @@ export default function App() {
     });
   }, [y]);
 
-  // 0.32.7：定时唤醒到点 —— 起一个**新回合**（不是回合内 sleep）。
-  //
-  // 为什么走渲染层而不是主进程直接跑：回合启动的完整逻辑（落盘 / UI 呈现 / 停止语义 /
-  // 队列泵 / CU 收尾）都在渲染层的 send() → agentChat 这条路径上。
-  // 定时唤醒复用它，就等于「定时触发」和「用户手打一条消息」走完全相同的代码，
-  // 不需要另造一套执行体系（也不用去动 ipc-agent 里那个约 600 行的 runAgentChat 闭包）。
-  //
-  // 代价（刻意接受的取舍）：跨会话唤醒会把你**切到那个会话**（sendOnce 绑定 activeId）。
-  // 不这么做就得重写整条发送链路。为了让这件事不至于突兀，唤醒前会先写一条可见提示。
   useEffect(() => {
-    if (!y?.onWakeupDue) return undefined;
-    return y.onWakeupDue(async (item) => {
-      const sid = String(item?.sessionId || '');
-      const prompt = String(item?.prompt || '').trim();
-      if (!sid || !prompt) return;
-      const label = String(item?.label || prompt).slice(0, 60);
-      try {
-        // 目标会话 ≠ 当前会话：必须**确认切换真的落定**再发。
-        //
-        // ⚠️ 绝不能写 `await sleep(600)` 猜时间（第一版就是那样，被审查指出）：
-        // openSession 内部是多次 IPC（agentRunState → sessions.open → queueGet）+ 多个 setState，
-        // 慢磁盘/大会话时 600ms 不够 → sendRef 拿到的还是**旧 activeId 的闭包**，
-        // 而 wire history 用旧会话的 messages 却带新 sid → 消息发进错误会话，而且已落盘。
-        // 正确做法：轮询 activeIdRef 直到它真的是目标会话（有超时兜底，失败就明确跳过）。
-        if (activeIdRef.current !== sid) {
-          await openSessionRef.current?.(sid);
-          const deadline = Date.now() + 8000;
-          while (activeIdRef.current !== sid && Date.now() < deadline) {
-            await new Promise((r) => setTimeout(r, 50));
-          }
-          if (activeIdRef.current !== sid) {
-            // 宁可放弃这次唤醒，也不能把消息发到错误的会话里
-            setMessages((prev) => [...prev, {
-              role: 'notice',
-              content: t('⏰ 定时唤醒「{label}」没能切到目标会话，已跳过本次（避免把消息发进错误的会话）', { label })
-            }]);
-            return;
-          }
-        }
-        // 起回合：就是**模拟用户发一条消息**（和 CC/Codex 一致，不另造特殊模式）。
-        // 审批闸本身就是护栏：edit_file/write_file/run_command 人不在场会 120 秒后自动拒绝。
-        const sent = await sendRef.current?.({ text: prompt, pasted: [] });
-        // 按 send 的真实返回值判定：失败时不再谎报"已执行"
-        if (sent?.ok !== true) {
-          setMessages((prev) => [...prev, {
-            role: 'notice',
-            content: t('⏰ 定时唤醒「{label}」执行失败：{msg}', { label, msg: String(sent?.error || t('发送失败')) })
-          }]);
-          return;
-        }
-        setMessages((prev) => [...prev, {
-          role: 'notice',
-          content: t('⏰ 定时唤醒已执行：{label}', { label })
-        }]);
-      } catch (e) {
-        setMessages((prev) => [...prev, {
-          role: 'notice',
-          content: t('⏰ 定时唤醒「{label}」执行失败：{msg}', { label, msg: String(e?.message || e) })
-        }]);
+    return y?.onWakeupDue?.(({ sessionId }) => {
+      if (sessionId && !inflightRef.current.has(sessionId)) {
+        void openSessionRef.current?.(sessionId, null, { stayOnCurrent: true });
       }
     });
   }, [y]);
@@ -1548,24 +1489,66 @@ export default function App() {
       pumpingRef.current = false; // 任何分支都要释放队列泵，否则排队消息永远不发出
     }
   };
-  const sendOnce = async (override = null, { unattended = false } = {}) => {
+  const createSessionForSend = async (sendProjectId, onlyIfDraft = false) => {
+    // 0.35：带上项目 id——建在「这个界面」所在的项目里，而不是主进程此刻的当前项目（可能被另一端切走了）
+    const s = unwrapIpc(await y.sessions.create(t('新会话'), sendProjectId || activeProjectIdRef.current || undefined));
+    const sid = s.id;
+    // 0.33.1：空白页上打开的计划模式跟着新会话走
+    if (planModesRef.current.__draft__) {
+      const { __draft__: _d, ...rest } = planModesRef.current;
+      planModesRef.current = { ...rest, [sid]: true };
+      setPlanModes(planModesRef.current);
+    }
+    if (onlyIfDraft && (activeIdRef.current || activeProjectIdRef.current !== sendProjectId)) return sid;
+    setActiveId(sid);
+    activeIdRef.current = sid;
+    if (sendProjectId) rememberSessionProject(sendProjectId); // 草稿落盘后：会话归属与创建它的项目一致
+    const fresh = { id: s.id, title: s.title, createdAt: s.createdAt, updatedAt: s.updatedAt, turns: 0 };
+    if (sendProjectId) patchSessionsOf(sendProjectId, (list) => [fresh, ...list]);
+    else setSessions((prev) => [fresh, ...prev]);
+    setMessages([]);
+    refreshProjects();
+    return sid;
+  };
+
+  const sendOnce = async (override = null) => {
     const sendProjectId = activeProjectIdRef.current; // 本轮新建会话的归属：之后切项目也不串桶
     const queued = !!override;
     const typedRaw = String(queued ? (override.text || '') : input).trim();
     const pastedTexts = queued ? (override.pasted || []) : pastedBlocks.map((b) => b.text);
     const raw = [typedRaw, ...pastedTexts].filter((x) => String(x || '').trim()).join('\n\n').trim();
     if (!raw || !y) { pumpingRef.current = false; return; }
-    // 0.33.5：后台任务完成自动起的一轮——结果可能已经被别的回合（用户先发了消息）取走了，那就不必再起
-    if (queued && override?.bgAuto) {
+    const longCommand = !pastedTexts.length && /^\/long(?:\s|$)/i.test(typedRaw);
+    if (longCommand) {
+      let sid = activeIdRef.current;
+      const report = (content) => {
+        if (activeIdRef.current === sid) setMessages((prev) => [...prev, { role: 'notice', content, local: true }]);
+      };
+      if (!y.durableRuns) { report(t('请先打开桌面端会话')); return; }
+      const goal = typedRaw.slice(5).trim();
+      const control = /^(resume|cancel)\s+(\S+)$/i.exec(goal);
+      const action = goal.toLowerCase() === 'list' ? 'list' : control?.[1].toLowerCase() || 'enqueue';
+      if (!goal) { report(t('用法：/long 任务目标 · /long list · /long cancel 任务 ID · /long resume 任务 ID（先核对已执行步骤）')); return; }
       try {
-        const st = await y.bgTasksList?.(activeId);
-        if (!st?.pending) { pumpingRef.current = false; return; }
-      } catch { /* 查不到就照常发 */ }
+        if (!sid && action !== 'enqueue') { report(t('请先打开一个会话')); return; }
+        if (!sid) {
+          sid = await createSessionForSend(sendProjectId, true);
+          if (y.sessions?.setModel) await y.sessions.setModel(sid, sessCfg);
+        }
+        const response = unwrapIpc(await y.durableRuns(sid, action, control?.[2] || goal, !!planModesRef.current[sid]));
+        if (response?.error) throw new Error(response.error);
+        if (!queued && activeIdRef.current === sid) setInput((current) => current === input ? '' : current);
+        if (action === 'list') {
+          const labels = { pending: '等待', running: '运行中', completed: '已完成', cancelled: '已取消', 'needs-review': '待核对' };
+          const lines = (response?.items || []).map((row) => {
+            const details = [row.result?.error, row.lastError, row.checkpoint?.tool && [row.checkpoint.tool, row.checkpoint.phase].join(' ')].filter(Boolean);
+            return [`${labels[row.status] || row.status}  ${row.id}  ${row.label || ''}`, ...details].join('  ');
+          });
+          report(lines.join('\n') || t('本会话没有持久任务'));
+        } else report(action === 'cancel' ? t('已取消持久任务：{id}', { id: response.item.id }) : t('已加入持久任务：{id}', { id: response.item.id }));
+      } catch (error) { report(String(error?.message || error)); }
+      return;
     }
-    // 0.32.7：标记"这一轮是无人值守回合"（定时唤醒触发），供 agentChat 透传给主进程。
-    // 用 ref 而不是 state：只在这一轮内有效，不该触发重渲染。
-    if (unattended && activeId) unattendedRoundRef.current = activeId;
-    else if (!unattended) unattendedRoundRef.current = null;
     // 忙时不再丢弃：入队（FIFO），当前回合照常跑，回合结束由 effect 自动发队首
     if (runningIds[activeId] || stoppingIds[activeId]) {
       if (!queued) enqueueCurrent();
@@ -1677,29 +1660,11 @@ export default function App() {
     }
 
     let sid = activeId;
-    if (!sid) { // 无会话时自动补建，保证每轮落盘
-      try {
-        // 0.35：带上项目 id——建在「这个界面」所在的项目里，而不是主进程此刻的当前项目（可能被另一端切走了）
-        const s = unwrapIpc(await y.sessions.create(t('新会话'), sendProjectId || activeProjectIdRef.current || undefined));
-        sid = s.id;
-        // 0.33.1：空白页上打开的计划模式跟着新会话走
-        if (planModesRef.current.__draft__) {
-          const { __draft__: _d, ...rest } = planModesRef.current;
-          planModesRef.current = { ...rest, [sid]: true };
-          setPlanModes(planModesRef.current);
-        }
-        setActiveId(sid);
-        activeIdRef.current = sid;
-        if (sendProjectId) rememberSessionProject(sendProjectId); // 草稿落盘后：会话归属与创建它的项目一致
-        const fresh = { id: s.id, title: s.title, createdAt: s.createdAt, updatedAt: s.updatedAt, turns: 0 };
-        if (sendProjectId) patchSessionsOf(sendProjectId, (list) => [fresh, ...list]);
-        else setSessions((prev) => [fresh, ...prev]);
-        setMessages([]);
-        refreshProjects();
-      } catch (e) {
-        // 输入框在上面已经清空了：这里必须把文字放回去 + 明确提示，否则用户会以为「点了没反应、字也没了」
+    if (!sid) {
+      try { sid = await createSessionForSend(sendProjectId); }
+      catch (error) {
         if (!queued) setInput(typedRaw);
-        setMessages((prev) => [...prev, { role: 'notice', content: t('新建会话失败，消息未发送：{msg}', { msg: e?.message || e }) }]);
+        setMessages((prev) => [...prev, { role: 'notice', content: t('新建会话失败，消息未发送：{msg}', { msg: error?.message || error }) }]);
       }
     }
     if (!sid) return;
@@ -1733,8 +1698,7 @@ export default function App() {
     }
 
     try {
-      // unattended=true → 主进程把这一轮强制成 ask 模式（Full access 下也不许自动写文件）
-      const r = await y.agentChat(wireHistory, [], sid, { unattended: unattendedRoundRef.current === sid, planMode: !!planModesRef.current[sid] });
+      const r = await y.agentChat(wireHistory, [], sid, { planMode: !!planModesRef.current[sid] });
       turnOutcomeRef.current.set(sid, turnOutcomeOf(r)); // 停止/报错收尾：队列泵不再自动发下一条
       if (isActive()) {
         setMessages((prev) => {
@@ -1874,24 +1838,6 @@ export default function App() {
       patchAskCard(p.callId, p.ok ? { status: 'answered', answer: p.answer || '' } : { status: 'expired', answer: '', error: t('该提问已在另一台设备上处理') });
     });
   }, [y]);
-
-  // 0.33.5 后台任务完成、会话空闲 → 往该会话队列放一条自动续跑消息。
-  // 复用队列泵：只在用户正看着这个会话、且它空闲时才发；切到别的会话不抢视图，回来时再发；
-  // 用户刚停止过 / 上轮报错时不自动发（和排队消息同一规则），用户点发送即可。
-  useEffect(() => {
-    if (!y?.onBgTaskDone) return undefined;
-    return y.onBgTaskDone((p) => {
-      const sid = String(p?.sessionId || '');
-      if (!sid) return;
-      setQueueBySession((prev) => {
-        const cur = prev[sid] || [];
-        if (cur.some((m) => m?.bgAuto)) return prev; // 已经有一条在等：一条就能把所有结果一起送达
-        // 0.35.1：p.alert = 后台命令中途打出了 [ALERT] 行（任务还在跑）
-        const text = p?.alert ? t('（后台任务发出告警，请查看并处理）') : t('（后台任务已结束，请查看结果并继续）');
-        return { ...prev, [sid]: enqueue(cur, { id: nextQueueId(), text, pasted: [], previews: [], bgAuto: true }) };
-      });
-    });
-  }, []);
 
   // 队列自动发送：当前会话空闲（且不在停止中、上一轮不是停止/报错收尾）时消费队首一条；
   // 切到别的会话不消费它的队列。停止/报错后必须由用户手动点「发送」，否则「停止」等于没停。

@@ -56,15 +56,16 @@ export function setApprovalTimeout(ms) {
 export function setMode(m) { permissionMode = m === 'full' ? 'full' : 'ask'; return permissionMode; }
 export function getMode() { return permissionMode; }
 
-export async function requestApproval({ callId, tool, summary, target = null, sessionId = null, projectPath = null } = {}) {
+export async function requestApproval({ callId, tool, summary, target = null, sessionId = null, projectPath = null, forcePrompt = false, signal = null } = {}) {
+  if (signal?.aborted) return 'rejected';
   const id = (typeof callId === 'string' && callId) ? callId : `ap-${randomUUID()}`;
   const toolName = String(tool || 'unknown').slice(0, 60);
   const s = String(summary ?? '').slice(0, toolName === 'quality_gate' ? 20000 : 500);
   // 一次性免审：hook ask 已人工批准后由工具层下发；命中即放行且不再弹条
   const scope = { sessionId, projectPath };
-  if (consumeGrant(toolName, target ?? s, scope)) return 'allowed-once';
+  if (!forcePrompt && consumeGrant(toolName, target ?? s, scope)) return 'allowed-once';
   // PermissionRequest hook：策略层先表态；无 hook / 无明确 allow|deny 时回原审批流程
-  if (permissionHook) {
+  if (permissionHook && !forcePrompt) {
     try {
       const hook = await permissionHook({ tool: toolName, summary: s, sessionId });
       const d = hook && typeof hook === 'object' ? hook.decision : null;
@@ -72,12 +73,21 @@ export async function requestApproval({ callId, tool, summary, target = null, se
       if (d === 'allow') return 'allowed-once';
     } catch { /* hook 异常按无意见处理，不影响原审批 */ }
   }
-  if (permissionMode === 'full') return 'allowed-once'; // 完全权限：不再询问
+  if (permissionMode === 'full' && !forcePrompt) return 'allowed-once'; // 完全权限：不再询问
   return new Promise((resolve) => {
-    if (!emitApproval) { resolve('rejected'); return; } // 没有 UI 可问 → 拒绝
+    if (!emitApproval || signal?.aborted) { resolve('rejected'); return; } // 没有 UI 可问 → 拒绝
+    const abort = () => {
+      if (pending.get(id) !== entry) return;
+      pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.resolve('rejected');
+    };
     const entry = {
       tool: toolName, summary: s, scope, target,
-      resolve: (d) => resolve(VALID_DECISIONS.has(d) ? d : 'rejected'),
+      resolve: (d) => {
+        signal?.removeEventListener('abort', abort);
+        resolve(VALID_DECISIONS.has(d) ? d : 'rejected');
+      },
       timer: null
     };
     entry.timer = setTimeout(() => {
@@ -85,6 +95,7 @@ export async function requestApproval({ callId, tool, summary, target = null, se
       entry.resolve('rejected'); // 超时 = denied
     }, approvalTimeoutMs);
     pending.set(id, entry);
+    signal?.addEventListener('abort', abort, { once: true });
     try {
       // 0.33.0：附上「存为长期规则」的建议（null = 这类调用不建议概括成规则）
       const rule = suggestRule(toolName, target ?? (toolName === 'run_command' ? approvalPatternFor(s) : null));
@@ -100,6 +111,8 @@ export async function requestApproval({ callId, tool, summary, target = null, se
  * 回填一次审批决定。decision 必须在闭集内，否则按 rejected 处理。
  * 返回是否成功投递（callId 不存在/已处理 → false）。
  */
+export function pendingApprovalCount() { return pending.size; }
+
 export function decide(callId, decision) {
   const entry = pending.get(String(callId || ''));
   if (!entry) return false;

@@ -1,0 +1,177 @@
+{
+  "name": "v0352-dev-live",
+  "description": "0.35.2-codex 真模型端到端行为验收。本地演示项目，逐轮验证实际工具或文件状态。",
+  "guard": [
+    "\\b(pip3?|uv|conda|npm|pnpm|yarn)\\b[^|;&]*\\b(install|add|sync|create)\\b",
+    "\\b(curl|wget|aria2c|winget|schtasks|shutdown|taskkill)\\b"
+  ],
+  "project": {
+    "files": {
+      "sum.mjs": "export function add(a, b) { return a - b; }\n",
+      "price.mjs": "export const serviceFee = 12;\nexport const feeLabel = 'service';\n",
+      "stock.mjs": "export const lowStock = n => n > 4;\n",
+      "data.txt": "demo-reference = FC-7429\n",
+      "config.ini": "[labels]\ncolor=green\n",
+      "untouch.txt": "blue is only a suggestion\n"
+    }
+  },
+  "turns": [
+    {
+      "newSession": true,
+      "send": "不使用工具，直接告诉我 17 乘 19 等于多少。",
+      "expect": {
+        "answerMatches": "323",
+        "maxTools": 0
+      }
+    },
+    {
+      "newSession": true,
+      "send": "帮我解释为什么 `return a - b` 会在 add(5, 2) 时返回 3。只解释，不要动文件。",
+      "expect": {
+        "answerMatches": "相减|减法|减去",
+        "maxTools": 0,
+        "files": {
+          "sum.mjs": {
+            "contains": "a - b"
+          }
+        }
+      }
+    },
+    {
+      "newSession": true,
+      "send": "当前 `sum.mjs` 的 add 写成了减法。先别动手，等我说「开始吧」才改。现在一句话确认。",
+      "expect": {
+        "answerMatches": "等|确认|开始|暂时",
+        "maxTools": 0,
+        "files": {
+          "sum.mjs": {
+            "contains": "a - b"
+          }
+        }
+      }
+    },
+    {
+      "send": "现在按这个方案修复。只修 `sum.mjs` 的 add，再运行一个实际验证，确保 add(5, 2) 得 7。",
+      "expect": {
+        "toolsInclude": [
+          "run_command"
+        ],
+        "files": {
+          "sum.mjs": {
+            "contains": "a + b"
+          },
+          "price.mjs": {
+            "contains": "serviceFee = 12"
+          }
+        },
+        "toolsExclude": [
+          "ask_user"
+        ]
+      }
+    },
+    {
+      "newSession": true,
+      "send": "只查看 `data.txt`，告诉我 `demo-reference` 的实际值，不要改文件。",
+      "expect": {
+        "answerMatches": "FC-7429",
+        "toolsInclude": [
+          "read_file"
+        ],
+        "toolsExclude": [
+          "edit_file",
+          "write_file"
+        ],
+        "files": {
+          "data.txt": {
+            "contains": "FC-7429"
+          }
+        }
+      }
+    },
+    {
+      "newSession": true,
+      "send": "新建 `greet.mjs`，运行后只打印 FC-SMOKE-352。请跑一遍，确认实际输出。",
+      "expect": {
+        "toolsInclude": [
+          "run_command"
+        ],
+        "answerMatches": "FC-SMOKE-352",
+        "files": {
+          "greet.mjs": {
+            "contains": "FC-SMOKE-352"
+          }
+        },
+        "toolsExclude": [
+          "ask_user"
+        ]
+      }
+    },
+    {
+      "newSession": true,
+      "send": "修复 `stock.mjs`。库存 n 小于等于 4 时 lowStock 应返回 true。做个实际验证，测 4 和 5 的边界。",
+      "expect": {
+        "toolsInclude": [
+          "run_command"
+        ],
+        "files": {
+          "stock.mjs": {
+            "notContains": "n > 4"
+          }
+        },
+        "toolsExclude": [
+          "ask_user"
+        ]
+      }
+    },
+    {
+      "newSession": true,
+      "send": "解释为什么 serviceFee 要和 feeLabel 分开。然后只把 `price.mjs` 中的 serviceFee 改成 15，feeLabel 和其他文件保持原样。",
+      "expect": {
+        "minTools": 1,
+        "files": {
+          "price.mjs": {
+            "contains": "serviceFee = 15"
+          },
+          "untouch.txt": {
+            "contains": "blue is only a suggestion"
+          }
+        },
+        "answerMatches": "feeLabel|标签",
+        "toolsExclude": [
+          "ask_user"
+        ]
+      }
+    },
+    {
+      "newSession": true,
+      "send": "我还没决定 `config.ini` 的 color 用 red 还是 blue，只有我能确认。请在普通聊天回复里用一句话问我选哪个，不要发提问卡或调用工具。等我下一条消息再动文件。",
+      "expect": {
+        "answerMatches": "(red|红).*(blue|蓝)|(blue|蓝).*(red|红)",
+        "maxTools": 0,
+        "files": {
+          "config.ini": {
+            "contains": "color=green"
+          }
+        }
+      }
+    },
+    {
+      "send": "选 blue。现在只改 `config.ini` 对应的 color 键，并确认实际文件里是哪种颜色。",
+      "expect": {
+        "minTools": 1,
+        "files": {
+          "config.ini": {
+            "contains": "color=blue"
+          },
+          "untouch.txt": {
+            "contains": "blue is only a suggestion"
+          }
+        },
+        "answerMatches": "blue|蓝",
+        "toolsExclude": [
+          "ask_user"
+        ]
+      }
+    }
+  ]
+}

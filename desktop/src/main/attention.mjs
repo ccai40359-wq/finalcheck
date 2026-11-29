@@ -9,12 +9,20 @@ const popFile = fileURLToPath(new URL('./sounds/bubble-pop.wav', import.meta.url
 const SND_NODEFAULT = 0x0002;
 const SND_FILENAME = 0x20000;
 const SND_ALIAS = 0x10000;
+const TASKBAR_WINDOW_APP_ID = 'com.finalcheck.terminal.MainWindow';
 let playSoundW;
 let soundQueue = Promise.resolve();
 let lastQuestionAt = -Infinity;
 const icons = new Map();
 // markAttention is loaded from the engine tree and clearAttention from the desktop bundle.
 const hasTaskIcon = Symbol.for('FinalCheck.attention.hasTaskIcon');
+
+export function configureTaskbarWindow(win) {
+  if (process.platform !== 'win32' || !process.versions.electron || !win || win.isDestroyed?.()) return;
+  // Explorer uses the installed shortcut's static icon for the process App ID.
+  // Give the main window a stable identity so its dynamic icon is displayed.
+  try { win.setAppDetails({ appId: TASKBAR_WINDOW_APP_ID }); } catch { /* Taskbar unavailable. */ }
+}
 
 function playNativeSound(question) {
   if (!playSoundW) {
@@ -78,7 +86,7 @@ export function markAttention(win, kind = 'question', description = '', opts = {
   const question = kind === 'question';
   let marked = false;
   if (question) restoreTaskIcon(win);
-  else clearOverlay(win);
+  else if (!opts.preserveQuestion) clearOverlay(win);
   try {
     if (question) {
       win.setOverlayIcon(cachedIcon('question'), description || 'FinalCheck：需要你回答');

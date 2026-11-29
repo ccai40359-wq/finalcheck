@@ -1,6 +1,11 @@
 // App.jsx（主界面外壳：标题栏 / 工作区 / 会话列表 / 输入框 / 首次向导）的英文词典
 // key = 界面上的中文原文；value = 英文译文。动态文本用 {name} 占位符。
 export const EN_APP = {
+  '请先打开桌面端会话': 'Open a desktop session first',
+  '用法：/long 任务目标 · /long list · /long cancel 任务 ID · /long resume 任务 ID（先核对已执行步骤）': 'Usage: /long goal · /long list · /long cancel task ID · /long resume task ID (review completed steps first)',
+  '本会话没有持久任务': 'This session has no persistent tasks',
+  '已取消持久任务：{id}': 'Cancelled persistent task {id}',
+  '已加入持久任务：{id}': 'Queued persistent task {id}',
   '浏览器直开：项目/会话不可用': 'Opened in a browser: workspaces and sessions are unavailable',
   '新建项目文件夹（会话与记忆存到该目录 .finalcheck/）': 'New workspace folder (sessions and memory are stored in .finalcheck/)',
   '最小化': 'Minimize',

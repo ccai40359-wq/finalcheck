@@ -12,11 +12,12 @@ import * as projects from './projects.mjs';
 import { fileSuggestions } from './mentions.mjs';
 import { loadHooksConfig, hooksFilePath, normalizeHooksConfig, runHookEvent, HOOK_EVENTS } from './hooks.mjs';
 import { writeFile as writeFileAsync, mkdir as mkdirAsync } from 'node:fs/promises';
-import { getSessionDir, scanSessionsDir, projectRootOfSessionsDir } from './session-projects.mjs';
+import { getSessionDir, scanSessionsDir, projectRootOfSessionsDir, findSessionDir, registerSessionDir } from './session-projects.mjs';
 import { planProjectSwitch } from './project-switch.mjs';
 import { registerSessionIpc } from './ipc/ipc-sessions.mjs';
 // 0.32.7：定时唤醒（类似 cron 的单次/重复延时版）的 IPC
 import { registerWakeupIpc } from './ipc/ipc-wakeups.mjs';
+import { createDurableRuns } from './durable-runs.mjs';
 import { registerAgentIpc } from './ipc/ipc-agent.mjs';
 import { registerCompactIpc } from './ipc/ipc-compact.mjs';
 import { registerSystemIpc } from './ipc/ipc-system.mjs';
@@ -132,6 +133,8 @@ export function createBackend({ ipcMain, getWin, getDataRoot, engineUrl, repoRoo
   }
 
   /** 注册不依赖 Electron 的 IPC（顺序与拆分前一致） */
+  let durableAgent = null;
+
   async function registerCoreIpc() {
     registerSystemIpc({ ipcMain, getWin, engineUrl, store, getHooksConfig: () => hooksConfig, sessionProjectPathOf, sessionUsage: state.sessionUsage, mcpSchemas: () => mcp.schemas() });
     registerSessionIpc({ ipcMain, state, sessionProjectPathOf, runSessionStart });
@@ -264,7 +267,10 @@ export function createBackend({ ipcMain, getWin, getDataRoot, engineUrl, repoRoo
       await mcp.restart(String(name || ''));
       return mcp.status();
     });
-    await registerAgentIpc({
+    let durableRuns = null;
+    try { durableRuns = await createDurableRuns({ getDataRoot }); }
+    catch (error) { log('[durable-runs] ' + (error?.message || error)); }
+    durableAgent = registerAgentIpc({
       ipcMain,
       getWin,
       getHooksConfig: () => hooksConfig,
@@ -276,6 +282,16 @@ export function createBackend({ ipcMain, getWin, getDataRoot, engineUrl, repoRoo
       store,
       state,
       shellAppRoot,
+      durableRuns,
+      registeredSessionProjectPathOf: async (id) => {
+        const known = getSessionDir(id);
+        if (known) return projectRootOfSessionsDir(known);
+        const dirs = (await projects.listProjects()).map((p) => projects.sessionDirOf(p.path));
+        const found = await findSessionDir(id, [path.join(getDataRoot(), 'sessions'), ...dirs]);
+        if (!found) throw new Error('会话不存在或所属项目不可用');
+        registerSessionDir(id, found);
+        return projectRootOfSessionsDir(found);
+      },
       // 0.34.1 任务栏提醒：提问/审批 → 红点+气泡音；任务完成 → 同样。
       // 无头环境（CLI/测试台）没窗口，模块里的 markAttention 会自己判空，不报错。
       attention: await import(engineUrl('desktop/src/main/attention.mjs')).catch(() => null)
@@ -294,6 +310,13 @@ export function createBackend({ ipcMain, getWin, getDataRoot, engineUrl, repoRoo
     getHooksConfig: () => hooksConfig,
     mcp,
     syncMcp,
-    shutdown: () => mcp.closeAll()
+    startDurableRuns: () => durableAgent?.start(),
+    enqueueWakeup: (item) => {
+      if (!durableAgent) throw new Error('定时唤醒队列不可用');
+      return durableAgent.enqueueWakeup(item);
+    },
+    cancelWakeup: (id, timerIds) => durableAgent?.cancelWakeup(id, timerIds),
+    enableWakeup: (id) => durableAgent?.enableWakeup(id),
+    shutdown: () => { durableAgent?.stop(); return mcp.closeAll(); }
   };
 }

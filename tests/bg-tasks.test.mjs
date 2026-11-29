@@ -149,6 +149,7 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
       if (kind !== 'main') return null;
       const users = msgs.filter((m) => m.role === 'user').map((m) => String(m.content));
       seen.push(users.slice(-3));
+      if (users.some((u) => u.startsWith('【后台任务】')) && users.at(-1)?.startsWith('【')) return { content: '已查看后台结果。' };
       const q = users.filter((u) => !u.startsWith('【')).at(-1) || '';
       if (q.includes('跑脚本')) {
         if (last.role === 'tool') { return { content: '脚本还在后台跑，跑完我再看。' }; }
@@ -162,6 +163,7 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
     }
   });
   const sim = await createSimClient({ label: 'bg-tasks', gateway: gw, config: { permissionMode: 'full' } });
+  sim.backend().startDurableRuns();
   const done = [];
   const off = sim.onWin((ch, p) => { if (ch === 'finalcheck:bg-task-done') done.push(p); });
   try {
@@ -175,17 +177,26 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
     // 等脚本结束：会话空闲 → 通知界面
     const deadline = Date.now() + 8000;
     while (!done.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-    assert.equal(done[0]?.sessionId, s, '空闲时完成要通知界面自动续跑');
-    assert.equal((await sim.invoke('finalcheck:bg-tasks-list', s)).pending, true);
-    // 界面自动起的一轮（或用户先发的消息）：结果注入给模型
-    await sim.send(s, '（后台任务已结束，请查看结果并继续）');
-    const injected = seen.at(-1).find((u) => u.startsWith('【后台任务完成】'));
+    assert.equal(done[0]?.sessionId, s, '空闲时完成仍推送被动通知');
+    // 主进程调度后续回合，界面没有代发消息。
+    let injected;
+    while (!injected && Date.now() < deadline + 8000) {
+      injected = seen.flat().find((u) => u.startsWith('【后台任务完成】') && u.includes('SCRIPT-RESULT-42'));
+      if (!injected) await new Promise((r) => setTimeout(r, 50));
+    }
     assert.ok(injected, JSON.stringify(seen.at(-1)));
     assert.match(injected, /SCRIPT-RESULT-42/);
     assert.match(injected, /退出码 0/);
     assert.equal((await sim.invoke('finalcheck:bg-tasks-list', s)).pending, false);
 
     // 后台子代理：主回合立刻结束（子代理 800ms 后才交报告）
+    const settledAt = Date.now() + 8000;
+    while (!(await sim.loadSession(s)).messages.some((message) => message.role === 'assistant' && message.content === '已查看后台结果。') && Date.now() < settledAt) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const autoHistory = (await sim.loadSession(s)).messages;
+    assert.ok(autoHistory.some((message) => message.role === 'assistant' && message.content === '已查看后台结果。'));
+    assert.ok(autoHistory.some((message) => message.role === 'user' && message.source === 'background-task'));
     const t1 = Date.now();
     const r2 = await sim.send(s, '后台调研一下 foo');
     assert.match(r2.answer, /后台子代理/);
@@ -195,8 +206,11 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
       await new Promise((r) => setTimeout(r, 50));
     }
     assert.ok(subCalls >= 2, '子代理确实跑了');
-    await sim.send(s, '继续');
-    const inj2 = seen.at(-1).find((u) => u.includes('子代理「查调用」'));
+    let inj2;
+    while (!inj2 && Date.now() < d2 + 8000) {
+      inj2 = seen.flat().find((u) => u.includes('子代理「查调用」') && u.includes('仓库里有 3 处调用'));
+      if (!inj2) await new Promise((r) => setTimeout(r, 50));
+    }
     assert.ok(inj2, JSON.stringify(seen.at(-1)));
     assert.match(inj2, /仓库里有 3 处调用/);
   } finally {
@@ -207,14 +221,15 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
   }
 });
 
-test('界面：胶囊统计 + 面板挂在验收单浮层同一列 + 完成后进队列自动续跑', () => {
+test('界面：胶囊统计与面板保留，后台任务由主进程安排只读续跑', () => {
   assert.deepEqual(bgChipSummary([{ status: 'running' }, { status: 'failed' }, { status: 'done' }]), { total: 3, running: 1, failed: 1, done: 2 });
   const ml = readFileSync(new URL('../desktop/src/renderer/components/MessageList.jsx', import.meta.url), 'utf8');
   assert.match(ml, /top=\{activeId \? <BgTasksPanel/);
   const app = readFileSync(new URL('../desktop/src/renderer/App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /onBgTaskDone\(/);
-  assert.match(app, /bgAuto: true/);
-  assert.match(app, /override\?\.bgAuto/);
+  assert.doesNotMatch(app, /onBgTaskDone\(|bgAuto: true/);
+  const main = readFileSync(new URL('../desktop/src/main/ipc/ipc-agent.mjs', import.meta.url), 'utf8');
+  assert.match(main, /queueBackground\(task.sessionId\)/);
+  assert.match(main, /kind: 'background'/);
 });
 
 

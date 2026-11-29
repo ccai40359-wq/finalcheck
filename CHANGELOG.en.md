@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.2-codex] - 2026-11-29
+
+### Added
+
+- Use `/long` to queue a long task, check its status, cancel it, or review and resume it after an interruption.
+
+### Fixed
+
+- Scheduled work runs from a background queue and can survive the window being reloaded.
+- The assistant uses the full message and conversation to interpret permission to act, and can answer quick questions directly.
+- Completed answers in chat and task sessions show a lower-right yellow taskbar dot and play a bubble pop.
+
 ## [0.35.1] - 2026-11-29
 
 This release makes the AI keep its word: when it says "I'll check back in a few minutes" it really does, and a long task that goes wrong can wake it up right away.

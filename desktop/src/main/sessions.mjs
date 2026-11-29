@@ -25,6 +25,7 @@ import { t } from '../renderer/i18n/core.mjs';
  * 写入一条消息的入参（appendTurn / appendAssistantMessage / appendNotice 内部形状）。
  * @typedef {object} SessionMessageInput
  * @property {string} [role] user | assistant | notice
+ * @property {string} [source] Trusted source for an automated user turn.
  * @property {string} [content]
  * @property {string|null} [error]
  * @property {boolean} [interrupted]
@@ -586,6 +587,7 @@ function finalizePendingMessage(db, sessionId, pending, assistantMsg = {}) {
  * @returns {Array<{seq:number, type:string, data:any}>}
  */
 function partsForMessage(role, msg) {
+  if (role === 'user' && msg.source) return [{ seq: 0, type: 'source', data: { source: msg.source } }];
   if (role === 'assistant') {
     /** @type {Array<{seq:number, type:string, data:any}>} */
     const parts = [
@@ -729,7 +731,9 @@ function buildMessage(row, parts) {
     const data = step ? parseJson(step.data_json, null) : null;
     return { role: 'notice', kind: data && typeof data.kind === 'string' ? data.kind : 'notice', content: row.content ?? '', at };
   }
-  return { role: row.role, content: row.content ?? '', at };
+  const storedSource = parseJson(parts.find((part) => part.type === 'source')?.data_json, null)?.source;
+  const source = storedSource === 'scheduled-wakeup' || storedSource === 'background-task' ? storedSource : null;
+  return { role: row.role, content: row.content ?? '', ...(source ? { source } : {}), at };
 }
 
 async function sqliteGetModelConfig(id) {
@@ -823,7 +827,7 @@ async function sqliteListSessions(sessionsDir = defaultDir()) {
   return out.sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (Number(a.archived) - Number(b.archived)) || ((b.createdAt || b.updatedAt) - (a.createdAt || a.updatedAt)));
 }
 
-async function sqliteAppendUserMessage(id, userMsg) {
+async function sqliteAppendUserMessage(id, userMsg, source) {
   return withQueue(id, async () => {
     const { db } = await openDb(dirFor(id));
     const row = requireSession(db, id);
@@ -834,7 +838,7 @@ async function sqliteAppendUserMessage(id, userMsg) {
     const tx = db.transaction(() => {
       // 新用户消息 = 新回合：上一轮若崩在工具执行中，先把进行中的 assistant 行封口（不复活）
       sealPending(db, id);
-      insertMessageRow(db, id, seq, { role: 'user', content: userMsg, at: now });
+      insertMessageRow(db, id, seq, { role: 'user', content: userMsg, source, at: now });
       refreshTurns(db, id);
       db.prepare(SQL.setTitleAndTouch).run(title, now, id);
     });
@@ -1521,10 +1525,10 @@ async function jsonAppendTurn(id, userMsg, assistantMsg) {
   });
 }
 
-async function jsonAppendUserMessage(id, userMsg) {
+async function jsonAppendUserMessage(id, userMsg, source) {
   return withQueue(id, async () => {
     const s = await jsonLoadSession(id);
-    s.messages.push({ role: 'user', content: userMsg, at: Date.now() });
+    s.messages.push({ role: 'user', content: userMsg, ...(source ? { source } : {}), at: Date.now() });
     const firstUser = s.messages.find((m) => m.role === 'user');
     if (s.messages.filter((m) => m.role === 'user').length === 1 && firstUser) {
       s.title = prettyTitle(firstUser.content) || t('新会话');
@@ -1721,11 +1725,13 @@ export async function appendTurn(id, userMsg, assistantMsg) {
  * 只追加 user 消息（工具开始前的半回合落库）。
  * @param {string} id
  * @param {string} userMsg
+ * @param {string} [source]
  * @returns {Promise<SessionMutation>}
  */
-export async function appendUserMessage(id, userMsg) {
+export async function appendUserMessage(id, userMsg, source) {
   if (!OK_ID.test(id)) throw new Error('非法会话 ID');
-  return useSqliteStore() ? sqliteAppendUserMessage(id, userMsg) : jsonAppendUserMessage(id, userMsg);
+  const trustedSource = source === 'scheduled-wakeup' || source === 'background-task' ? source : undefined;
+  return useSqliteStore() ? sqliteAppendUserMessage(id, userMsg, trustedSource) : jsonAppendUserMessage(id, userMsg, trustedSource);
 }
 
 /**

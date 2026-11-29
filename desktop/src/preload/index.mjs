@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('finalcheck', {
   stress: (url, opts) => ipcRenderer.invoke('finalcheck:stress', url, opts),
   // ⚠️ 必须透传第 4 参 opts（0.32.7 真机踩到）：只写 3 个参数时，渲染层传的
   // { unattended: true } 会被 contextBridge 静默丢弃 → 主进程收不到"这是定时回合"。
+  durableRuns: (sessionId, action, value, planMode) => ipcRenderer.invoke('finalcheck:durable-runs', sessionId, action, value, planMode),
   agentChat: (messages, confirmedHosts, sessionId, opts) => ipcRenderer.invoke('finalcheck:agent-chat', messages, confirmedHosts, sessionId, opts ?? null),
   agentRunState: (sessionId, cursor = null) => ipcRenderer.invoke('finalcheck:agent-run-state', sessionId, cursor),
   agentSteer: (sessionId, text) => ipcRenderer.invoke('finalcheck:agent-steer', sessionId, text),

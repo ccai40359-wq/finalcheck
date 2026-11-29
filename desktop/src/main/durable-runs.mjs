@@ -1,0 +1,251 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import path from 'node:path';
+
+const VERSION = 1;
+const TERMINAL = new Set(['completed', 'cancelled', 'needs-review']);
+const STATUSES = new Set(['pending', 'running', ...TERMINAL]);
+const INTERRUPTED = 'Interrupted after claim. Execution may have had side effects.';
+const CHECKPOINT_BYTES = 4_096;
+const RESULT_BYTES = 16_384;
+
+function nonempty(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validInput({ id, sessionId, prompt, kind, notBefore, projectPath, label, timerId, parentRunId }) {
+  return nonempty(id) && nonempty(sessionId) && nonempty(prompt) && nonempty(kind)
+    && Number.isFinite(notBefore) && (projectPath === null || typeof projectPath === 'string')
+    && [label, timerId, parentRunId].every((value) => value == null || typeof value === 'string');
+}
+
+function boundedResult(result) {
+  if (result === undefined) return undefined;
+  const encoded = JSON.stringify(result);
+  if (encoded === undefined) return undefined;
+  if (Buffer.byteLength(encoded) > RESULT_BYTES) return { omitted: 'Durable result exceeds the size limit' };
+  return JSON.parse(encoded);
+}
+
+function compactCheckpoint(checkpoint) {
+  if (!checkpoint || typeof checkpoint !== 'object' || Array.isArray(checkpoint)) {
+    throw new TypeError('Invalid durable run checkpoint');
+  }
+  const encoded = JSON.stringify(checkpoint);
+  if (Buffer.byteLength(encoded) > CHECKPOINT_BYTES) throw new RangeError('Durable run checkpoint exceeds the size limit');
+  const copy = JSON.parse(encoded);
+  if (!copy || typeof copy !== 'object' || Array.isArray(copy)) throw new TypeError('Invalid durable run checkpoint');
+  return copy;
+}
+
+async function readSnapshot(file) {
+  let raw;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return { runs: [], cancelledTimers: [] };
+    throw error;
+  }
+
+  try {
+    const snapshot = JSON.parse(raw);
+    if (snapshot?.version !== VERSION || !Array.isArray(snapshot.runs)) {
+      throw new Error('Unsupported snapshot format');
+    }
+    const ids = new Set();
+    for (const run of snapshot.runs) {
+      if (!run || !validInput(run) || !STATUSES.has(run.status) || ids.has(run.id)
+        || !Number.isSafeInteger(run.attempts) || run.attempts < 0
+        || (run.status === 'running' && run.attempts === 0)
+        || !Number.isFinite(run.createdAt) || !Number.isFinite(run.updatedAt)) {
+        throw new Error('Invalid or duplicate run record');
+      }
+      ids.add(run.id);
+    }
+    const cancelledTimers = snapshot.cancelledTimers ?? [];
+    if (!Array.isArray(cancelledTimers) || !cancelledTimers.every(nonempty)) {
+      throw new Error('Invalid cancelled timer records');
+    }
+    return { runs: snapshot.runs, cancelledTimers };
+  } catch (cause) {
+    throw new Error(`Invalid durable run snapshot at ${file}`, { cause });
+  }
+}
+
+async function writeSnapshot(file, encoded, onReplace) {
+  const directory = path.dirname(file);
+  const temp = `${file}.${randomUUID()}.tmp`;
+  await mkdir(directory, { recursive: true });
+  const handle = await open(temp, 'wx', 0o600);
+  let replaced = false;
+  try {
+    try {
+      await handle.writeFile(encoded, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, file);
+    replaced = true;
+    onReplace();
+    // Node cannot open directories for syncing on Windows.
+    if (process.platform !== 'win32') {
+      const parent = await open(directory, 'r');
+      try {
+        await parent.sync();
+      } finally {
+        await parent.close();
+      }
+    }
+  } finally {
+    if (!replaced) await unlink(temp).catch(() => {});
+  }
+}
+
+// Owned by the Electron main process under the app's single-instance lock.
+export async function createDurableRuns({ getDataRoot, now = Date.now }) {
+  const file = path.join(await getDataRoot(), 'durable-runs.json');
+  const snapshot = await readSnapshot(file);
+  let runs = snapshot.runs;
+  let cancelledTimers = new Set(snapshot.cancelledTimers);
+  let queue = Promise.resolve();
+
+  function serialize(operation) {
+    const next = queue.then(operation);
+    queue = next.catch(() => {});
+    return next;
+  }
+
+  async function save(nextRuns, nextCancelledTimers = cancelledTimers) {
+    const encoded = JSON.stringify({ version: VERSION, runs: nextRuns, cancelledTimers: [...nextCancelledTimers] });
+    const persisted = JSON.parse(encoded).runs;
+    await writeSnapshot(file, encoded, () => {
+      runs = persisted;
+      cancelledTimers = nextCancelledTimers;
+    });
+  }
+
+  async function replace(index, updated) {
+    const nextRuns = [...runs];
+    nextRuns[index] = updated;
+    await save(nextRuns);
+    return structuredClone(runs[index]);
+  }
+
+  function updateRunning(id, attempt, patch) {
+    return serialize(async () => {
+      const index = runs.findIndex((run) => run.id === id);
+      const current = runs[index];
+      if (current?.status !== 'running' || (attempt !== undefined && current.attempts !== attempt)) return null;
+      return replace(index, { ...current, ...patch(now()) });
+    });
+  }
+
+  function cancelMatching(matches, timers = []) {
+    return serialize(async () => {
+      const cancelled = [];
+      const updatedAt = now();
+      const nextRuns = runs.map((run) => {
+        if (!matches(run) || TERMINAL.has(run.status)) return run;
+        const updated = { ...run, status: 'cancelled', updatedAt };
+        cancelled.push(updated);
+        return updated;
+      });
+      const nextCancelledTimers = new Set([...cancelledTimers, ...timers]);
+      if (cancelled.length || nextCancelledTimers.size !== cancelledTimers.size) {
+        await save(nextRuns, nextCancelledTimers);
+      }
+      return structuredClone(cancelled);
+    });
+  }
+
+  if (runs.some((run) => run.status === 'running')) {
+    const recoveredAt = now();
+    await save(runs.map((run) => run.status === 'running'
+      ? { ...run, status: 'needs-review', updatedAt: recoveredAt, lastError: INTERRUPTED }
+      : run));
+  }
+
+  return {
+    enqueue({ id, sessionId, prompt, kind = 'prompt', notBefore = now(), projectPath = null, label, timerId, parentRunId }) {
+      return serialize(async () => {
+        const input = { id, sessionId, prompt, kind, notBefore, projectPath, label, timerId, parentRunId };
+        if (!validInput(input)) throw new TypeError('Invalid durable run input');
+        const existing = runs.find((run) => run.id === id);
+        if (existing) return { ...structuredClone(existing), duplicate: true };
+        const createdAt = now();
+        const status = cancelledTimers.has(timerId) ? 'cancelled' : 'pending';
+        const run = await replace(runs.length, { ...input, status, attempts: 0, createdAt, updatedAt: createdAt });
+        return { ...run, duplicate: false };
+      });
+    },
+
+    claim({ busySessionIds = [] } = {}) {
+      const busy = new Set(busySessionIds);
+      return serialize(async () => {
+        const startedAt = now();
+        for (const run of runs) {
+          if (run.status === 'running') busy.add(run.sessionId);
+        }
+        const index = runs.findIndex((run) => run.status === 'pending'
+          && run.notBefore <= startedAt && !busy.has(run.sessionId));
+        if (index === -1) return null;
+        const run = runs[index];
+        return replace(index, {
+          ...run, status: 'running', attempts: run.attempts + 1, checkpoint: undefined, updatedAt: startedAt,
+        });
+      });
+    },
+
+    checkpoint(id, { attempt, checkpoint }) {
+      if (!Number.isSafeInteger(attempt) || attempt < 1) return Promise.reject(new TypeError('Invalid run attempt'));
+      return updateRunning(id, attempt, (updatedAt) => ({ checkpoint: compactCheckpoint(checkpoint), updatedAt }));
+    },
+
+    finish(id, { status, result, attempt }) {
+      if (!TERMINAL.has(status)) return Promise.reject(new TypeError('Invalid terminal run status'));
+      return updateRunning(id, attempt, (updatedAt) => ({ status, result: boundedResult(result), updatedAt }));
+    },
+
+    retry(id, { notBefore, error, attempt }) {
+      if (!Number.isFinite(notBefore)) return Promise.reject(new TypeError('Invalid retry time'));
+      return updateRunning(id, attempt, (updatedAt) => ({
+        status: 'pending', notBefore, lastError: error == null ? undefined : String(error).slice(0, 2_048), updatedAt,
+      }));
+    },
+
+    cancelSession(sessionId) {
+      return cancelMatching((run) => run.sessionId === sessionId);
+    },
+
+    cancelTimer(timerId) {
+      if (!nonempty(timerId)) return Promise.reject(new TypeError('Invalid timer ID'));
+      return cancelMatching((run) => run.timerId === timerId, [timerId]);
+    },
+
+    cancelTimers(timerIds) {
+      if (!Array.isArray(timerIds) || !timerIds.every(nonempty)) return Promise.reject(new TypeError('Invalid timer IDs'));
+      const ids = new Set(timerIds);
+      return cancelMatching((run) => ids.has(run.timerId), ids);
+    },
+
+    enableTimer(timerId) {
+      if (!nonempty(timerId)) return Promise.reject(new TypeError('Invalid timer ID'));
+      return serialize(async () => {
+        if (!cancelledTimers.has(timerId)) return;
+        const nextCancelledTimers = new Set(cancelledTimers);
+        nextCancelledTimers.delete(timerId);
+        await save(runs, nextCancelledTimers);
+      });
+    },
+
+    async cancel(id) {
+      const [cancelled] = await cancelMatching((run) => run.id === id);
+      return cancelled ?? null;
+    },
+
+    list() {
+      return serialize(() => structuredClone(runs));
+    },
+  };
+}

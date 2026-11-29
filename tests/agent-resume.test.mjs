@@ -12,25 +12,27 @@ const tmp = await mkdtemp(path.join(os.tmpdir(), 'fc-agent-resume-'));
 process.env.FINALCHECK_SESSIONS_DIR = tmp;
 process.env.FINALCHECK_SESSION_STORE = 'json';
 process.env.FINALCHECK_USAGE_FILE = path.join(tmp, 'usage.json');
+const { createDurableRuns } = await import('../desktop/src/main/durable-runs.mjs');
 const sessions = await import('../desktop/src/main/sessions.mjs');
 const { registerAgentIpc } = await import('../desktop/src/main/ipc/ipc-agent.mjs');
 const root = path.resolve(import.meta.dirname, '..');
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 const engineUrl = 'data:text/javascript;base64,' + Buffer.from('export const runAgentTurn = (args) => globalThis.__fcResumeEngine(args);').toString('base64');
 
-function harness() {
+function harness({ durableRuns = null, projectPath = null, windowAvailable = true } = {}) {
   const handlers = new Map();
   const packets = [];
+  const marks = [];
   const state = Object.fromEntries(['activeChats', 'steerBuffers', 'workflowTranscripts', 'workflowControls', 'sessionUsage', 'hookSessionContext'].map((name) => [name, new Map()]));
   const provider = { id: 'test', name: 'test', baseUrl: 'https://test.invalid', apiKey: 'SECRET-NEVER-IN-SNAPSHOT', models: ['m'], enabled: true, apiFormat: 'chat-completions' };
-  registerAgentIpc({ ipcMain: { handle: (channel, callback) => handlers.set(channel, callback) },
-    getWin: () => ({ webContents: { send: (channel, payload) => packets.push({ channel, ...structuredClone(payload) }) } }),
-    getHooksConfig: () => ({}), getDataRoot: () => tmp, repoRoot: root, imageMime: {}, sessionProjectPathOf: () => null,
+  const runner = registerAgentIpc({ durableRuns, attention: { markAttention: (...args) => marks.push(args) }, ipcMain: { handle: (channel, callback) => handlers.set(channel, callback) },
+    getWin: () => windowAvailable ? ({ webContents: { send: (channel, payload) => packets.push({ channel, ...structuredClone(payload) }) } }) : null,
+    getHooksConfig: () => ({}), getDataRoot: () => tmp, repoRoot: root, imageMime: {}, sessionProjectPathOf: () => projectPath,
     engineUrl: (rel) => rel.endsWith('/agent-service.mjs') ? engineUrl : pathToFileURL(path.join(root, rel)).href,
     store: { loadConfig: async () => ({ providers: [provider], permissionMode: 'ask' }), pickActiveProvider: () => provider,
       modelIdsOf: () => ['m'], sandboxModeOf: () => 'workspace', sandboxAllowPathsOf: () => [],
       generateSessionTitle: async () => null, summarizeWithProvider: async () => '' }, state });
-  return { state, packets, call: (channel, ...args) => handlers.get('finalcheck:' + channel)({}, ...args) };
+  return { state, packets, marks, runner, call: (channel, ...args) => handlers.get('finalcheck:' + channel)({}, ...args) };
 }
 
 after(async () => { delete globalThis.__fcResumeEngine; await rm(tmp, { recursive: true, force: true }); });
@@ -78,6 +80,7 @@ test('renderer reload reconnects to real IPC snapshot, rejects replay/old runs, 
   assert.equal(h.call('agent-run-state', s.id), null, 'no stale run after settlement');
   const history = (await sessions.loadSession(s.id)).messages.at(-1);
   assert.equal(history.content, 'complete');
+  assert.equal(h.marks.length, 1, 'terminal assistant output marks attention once');
   assert.equal(timelineEntries(history)[0].status, 'ok');
 });
 
@@ -103,4 +106,64 @@ test('snapshot without a running main invocation is absent; malformed/older snap
   assert.equal(h.call('agent-run-state', 'inactive'), null);
   assert.equal(reattachedRun(null), null);
   assert.equal(reattachedRun({ runId: 'missing-seq' }), null);
+});
+
+
+test('headless durable wakeup finishes in a second session while an explicit long turn is active, with one history entry', { timeout: 10_000 }, async () => {
+  const storeDir = await mkdtemp(path.join(tmp, 'queue-'));
+  const durableRuns = await createDurableRuns({ getDataRoot: () => storeDir });
+  const h = harness({ durableRuns, projectPath: tmp, windowAvailable: false });
+  const longStarted = deferred();
+  const finishLong = deferred();
+  const wakeStarted = deferred();
+  let wakeCalls = 0;
+  globalThis.__fcResumeEngine = async (ctx) => {
+    const current = [...ctx.messages].reverse().find((message) => message.role === 'user');
+    if (current.content.includes('long mock')) {
+      longStarted.resolve(ctx);
+      return finishLong.promise;
+    }
+    wakeCalls++;
+    wakeStarted.resolve(ctx);
+    return { answer: 'wake result', trace: [] };
+  };
+  const first = await sessions.newSession('long');
+  const second = await sessions.newSession('wake');
+  const previous = await sessions.appendTurn(second.id, 'persisted history', { content: 'prior answer' });
+  assert.ok(previous);
+  h.runner.start();
+  try {
+    const enqueued = await h.call('durable-runs', first.id, 'enqueue', 'long mock', false);
+    const foreground = await longStarted.promise;
+    assert.ok(foreground.tools.write_file);
+    assert.equal(foreground.tools.probe_target, undefined);
+    const item = { id: 'repeatable-timer', nextAt: Date.now(), sessionId: second.id, prompt: 'inspect local logs' };
+    const one = await h.runner.enqueueWakeup(item);
+    const duplicate = await h.runner.enqueueWakeup(item);
+    assert.equal(duplicate.id, one.id);
+    assert.equal(duplicate.duplicate, true);
+    const automatic = await wakeStarted.promise;
+    assert.ok(automatic.messages.some((message) => message.content === 'persisted history'));
+    assert.equal(automatic.messages.at(-1).source, 'scheduled-wakeup');
+    assert.ok(automatic.tools.read_file);
+    assert.equal(automatic.tools.write_file, undefined);
+    assert.equal(automatic.tools.run_command, undefined);
+    finishLong.resolve({ answer: 'long result', trace: [] });
+    let entries;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      entries = await durableRuns.list();
+      if (entries.every((row) => row.status !== 'running')) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(entries.find((row) => row.id === one.id).status, 'completed');
+    assert.equal(entries.find((row) => row.id === enqueued.item.id).status, 'completed');
+    const stored = await sessions.loadSession(second.id);
+    assert.equal(stored.messages.filter((message) => message.content === 'wake result').length, 1);
+    assert.equal(stored.messages.filter((message) => message.kind === 'wakeup').length, 1);
+    assert.equal(wakeCalls, 1);
+    assert.equal(h.packets.length, 0);
+  } finally {
+    finishLong.resolve({ answer: 'finished', trace: [] });
+    h.runner.stop();
+  }
 });

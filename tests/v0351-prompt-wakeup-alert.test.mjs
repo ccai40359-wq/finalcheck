@@ -140,13 +140,14 @@ test('定时唤醒：schedule_wakeup 只给主 agent；add / list / cancel；到
   assert.equal(sub.schedule_wakeup, undefined, '没注入 wakeups 就没有这个工具');
 });
 
-test('定时唤醒 / 告警接线：ipc-agent 用同一个调度器实例；界面告警走自动续跑队列', () => {
+test('定时唤醒 / 告警接线：主进程入持久队列，界面接收被动通知', () => {
   const ipc = read('desktop/src/main/ipc/ipc-agent.mjs');
   assert.match(ipc, /import\(engineUrl\('desktop\/src\/main\/wakeup-scheduler\.mjs'\)\)/, 'engineUrl 加载（与 index.mjs 同一实例）');
   assert.match(ipc, /wakeups: modelWakeups\(sessionId\)/);
   assert.match(ipc, /onAlert: \(task\) =>[\s\S]*alert: true/);
-  const app = read('desktop/src/renderer/App.jsx');
-  assert.match(app, /p\?\.alert \? t\('（后台任务发出告警，请查看并处理）'\)/);
+  assert.match(ipc, /onAlert: \(task\) =>[\s\S]*queueBackground\(task\.sessionId\)/);
+  assert.match(ipc, /kind: 'background', label: '后台任务更新'/);
+  assert.match(ipc, /kind: 'wakeup', notBefore: item\.nextAt/);
 });
 
 /* ---------- ⑤ 滚动 ---------- */
