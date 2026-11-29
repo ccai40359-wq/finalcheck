@@ -22,13 +22,14 @@ test('Windows main windows share a stable taskbar identity separate from the ins
   t.after(() => { delete process.versions.electron; });
 
   const details = [];
-  configureTaskbarWindow({ setAppDetails: options => details.push(options) });
+  const first = { setAppDetails: options => details.push(options) };
+  configureTaskbarWindow(first);
+  configureTaskbarWindow(first);
   configureTaskbarWindow({ setAppDetails: options => details.push(options) });
   configureTaskbarWindow({ isDestroyed: () => true, setAppDetails: options => details.push(options) });
-  assert.deepEqual(details, [
-    { appId: 'com.finalcheck.terminal.MainWindow' },
-    { appId: 'com.finalcheck.terminal.MainWindow' }
-  ]);
+  assert.equal(details.length, 2);
+  for (const { appId } of details) assert.match(appId, /^com\.finalcheck\.terminal\.MainWindow\.[a-f0-9-]{36}$/);
+  assert.notEqual(details[0].appId, details[1].appId);
 });
 
 test('a question uses a red overlay, terminal events set the stamped icon and queue distinct complete pops', {

@@ -136,6 +136,8 @@ test('工具层：run_command 转后台登记成任务；background_task wait/ou
 test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 → 下一轮把结果注入给模型；后台子代理不阻塞主回合', async () => {
   const seen = []; // 每个主请求的最后几条消息
   let subCalls = 0;
+  let releaseResearch;
+  const researchReady = new Promise((resolve) => { releaseResearch = resolve; });
   const gw = await startGateway({
     mode: 'script',
     respond: async (body, { kind }) => {
@@ -143,7 +145,10 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
       const last = msgs[msgs.length - 1];
       if (kind === 'subagent') {
         subCalls++;
-        if (last.role === 'tool') return { delayMs: 800, content: '子代理报告：仓库里有 3 处调用。' };
+        if (last.role === 'tool') {
+          await researchReady;
+          return { content: '子代理报告：仓库里有 3 处调用。' };
+        }
         return { toolCalls: [{ name: 'list_dir', args: {} }] };
       }
       if (kind !== 'main') return null;
@@ -153,7 +158,8 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
       const q = users.filter((u) => !u.startsWith('【')).at(-1) || '';
       if (q.includes('跑脚本')) {
         if (last.role === 'tool') { return { content: '脚本还在后台跑，跑完我再看。' }; }
-        return { toolCalls: [{ name: 'run_command', args: { command: sleepCmd(1500, 'SCRIPT-RESULT-42'), yield_ms: 300 } }] };
+        const command = `${NODE} -e "const fs=require('node:fs');const timer=setInterval(()=>{if(fs.existsSync('ready.flag')){console.log('SCRIPT-RESULT-42');process.exit(0)}},50);setTimeout(()=>{clearInterval(timer);process.exit(2)},30000)"`;
+        return { toolCalls: [{ name: 'run_command', args: { command, yield_ms: 300 } }] };
       }
       if (q.includes('后台调研')) {
         if (last.role === 'tool') return { content: '已派后台子代理去查，你可以继续问别的。' };
@@ -168,12 +174,12 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
   const off = sim.onWin((ch, p) => { if (ch === 'finalcheck:bg-task-done') done.push(p); });
   try {
     const s = await sim.newSession();
-    const t0 = Date.now();
     const r1 = await sim.send(s, '帮我跑脚本');
     assert.match(r1.answer, /后台跑/);
-    assert.ok(Date.now() - t0 < 1500 + 3000, '本轮没有干等脚本');
     const listed = await sim.invoke('finalcheck:bg-tasks-list', s);
     assert.equal(listed.tasks[0].kind, 'command');
+    assert.equal(listed.tasks[0].status, 'running', '主回合完成时，后台命令仍在等测试释放');
+    writeFileSync(path.join(sim.projectDir, 'ready.flag'), '');
     // 等脚本结束：会话空闲 → 通知界面
     const deadline = Date.now() + 8000;
     while (!done.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
@@ -197,10 +203,9 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
     const autoHistory = (await sim.loadSession(s)).messages;
     assert.ok(autoHistory.some((message) => message.role === 'assistant' && message.content === '已查看后台结果。'));
     assert.ok(autoHistory.some((message) => message.role === 'user' && message.source === 'background-task'));
-    const t1 = Date.now();
     const r2 = await sim.send(s, '后台调研一下 foo');
     assert.match(r2.answer, /后台子代理/);
-    assert.ok(Date.now() - t1 < 3000);
+    releaseResearch();
     const d2 = Date.now() + 10000;
     while ((await sim.invoke('finalcheck:bg-tasks-list', s)).tasks.find((x) => x.kind === 'agent')?.status !== 'done' && Date.now() < d2) {
       await new Promise((r) => setTimeout(r, 50));
@@ -214,6 +219,7 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
     assert.ok(inj2, JSON.stringify(seen.at(-1)));
     assert.match(inj2, /仓库里有 3 处调用/);
   } finally {
+    releaseResearch();
     off();
     await sim.backend()?.shutdown?.();
     await sim.close();

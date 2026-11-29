@@ -1,6 +1,7 @@
 // Native Windows taskbar badges and audio. Load Electron and WinMM lazily so the
 // same backend can run in the headless CLI without accessing desktop devices.
 import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,19 +10,24 @@ const popFile = fileURLToPath(new URL('./sounds/bubble-pop.wav', import.meta.url
 const SND_NODEFAULT = 0x0002;
 const SND_FILENAME = 0x20000;
 const SND_ALIAS = 0x10000;
-const TASKBAR_WINDOW_APP_ID = 'com.finalcheck.terminal.MainWindow';
+const TASKBAR_WINDOW_APP_ID = 'com.finalcheck.terminal.MainWindow.';
 let playSoundW;
 let soundQueue = Promise.resolve();
 let lastQuestionAt = -Infinity;
 const icons = new Map();
+const configuredWindows = new WeakSet();
 // markAttention is loaded from the engine tree and clearAttention from the desktop bundle.
 const hasTaskIcon = Symbol.for('FinalCheck.attention.hasTaskIcon');
 
 export function configureTaskbarWindow(win) {
   if (process.platform !== 'win32' || !process.versions.electron || !win || win.isDestroyed?.()) return;
-  // Explorer uses the installed shortcut's static icon for the process App ID.
-  // Give the main window a stable identity so its dynamic icon is displayed.
-  try { win.setAppDetails({ appId: TASKBAR_WINDOW_APP_ID }); } catch { /* Taskbar unavailable. */ }
+  // Explorer may keep the original icon cached across launches under a shared ID.
+  // Keep the running window independent so its dynamic icon is displayed.
+  if (configuredWindows.has(win)) return;
+  try {
+    win.setAppDetails({ appId: TASKBAR_WINDOW_APP_ID + randomUUID() });
+    configuredWindows.add(win);
+  } catch { /* Taskbar unavailable. */ }
 }
 
 function playNativeSound(question) {
