@@ -31,11 +31,11 @@ test('自检止损：指引写明最多 3 轮 + 只修严重问题（像素级�
   // 两处系统提示的看图指导
   const guideCount = (agentService.match(/自检有止损线/g) || []).length;
   assert.ok(guideCount >= 2, `两处轨（audit/dev）的看图指导都要带止损线，实际 ${guideCount} 处`);
-  assert.match(agentService, /同一产物最多 3 轮自检/, '系统提示必须写明轮次上限');
+  assert.match(agentService, /同一产物最多 3 轮/,'系统提示必须写明轮次上限');
   assert.match(agentService, /严重问题（内容截断、元素重叠、白屏、错位）/, '必须界定什么算严重问题');
 });
 
 test('自检止损不能把「必须截图」这条底线删掉（防过度修正）', () => {
-  assert.match(agentService, /写完 HTML\/CSS\/JS 一定要先截图看一遍再交/, '「先看一眼再交」的底线必须保留');
+  assert.match(agentService, /交付前用 capture_screenshot 看一遍/,'「先看一眼再交」的底线必须保留');
   assert.match(agentService, /不要只看代码就说「应该没问题」/, '禁止仅凭代码判断的纪律必须保留');
 });

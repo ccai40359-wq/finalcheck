@@ -10,22 +10,22 @@ test('双轨：audit 轨保留验收 fail-closed 纪律，dev 轨是人类指令
   const dev = await getSystemPromptParts('dev');
 
   // audit 轨：验收纪律原样保留
-  assert.match(audit.base, /验收前置（硬规则/);
-  assert.match(audit.base, /验收档位纪律/);
+  assert.match(audit.base, /# 开始验收前先问清（优先于下面所有规则）/);
+  assert.match(audit.base, /# 验收纪律/);
   assert.match(audit.base, /安全验收助手/);
   assert.ok(!/人类指令优先/.test(audit.base), 'audit 轨不得混入 dev 纪律');
 
   // dev 轨：人类指令优先 + 直接动手 + 底线三条；不含验收前置硬规则
   assert.match(dev.base, /人类指令优先/);
-  assert.match(dev.base, /直接动手做/);
-  assert.match(dev.base, /底线（与模式无关）/, 'dev 轨保留写边界/灾难命令拦截/密钥三条底线');
+  assert.match(dev.base, /直接做，不反问/);
+  assert.match(dev.base, /# 安全和边界[\s\S]*写操作限制在工作区[\s\S]*灾难性命令由系统拦截[\s\S]*密钥/, 'dev 轨保留写边界/灾难命令拦截/密钥三条底线');
   assert.match(dev.base, /最小验证/, 'dev 轨保留「改完跑最小验证」');
-  assert.ok(!/验收前置（硬规则/.test(dev.base), 'dev 轨不得被验收前置反问绊住');
-  assert.ok(!/验收档位纪律/.test(dev.base), 'dev 轨不带验收档位纪律');
+  assert.ok(!/开始验收前先问清/.test(dev.base), 'dev 轨不得被验收前置反问绊住');
+  assert.ok(!/# 验收纪律/.test(dev.base), 'dev 轨不带验收档位纪律');
 
   // 两轨共享：路径转义硬规则、工作流、语言纪律、方法论目录
   for (const p of [audit, dev]) {
-    assert.match(p.base, /一律优先写正斜杠/, '路径转义硬规则两轨都要');
+    assert.match(p.base, /优先写正斜杠/, '路径转义硬规则两轨都要');
     assert.match(p.base, /depends_on/, '工作流纪律两轨都要');
     assert.ok(p.skills.length > 0, '方法论目录两轨都注入');
   }

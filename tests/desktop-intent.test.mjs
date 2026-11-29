@@ -34,7 +34,7 @@ test('全链路：没要求操控电脑 → schema 没有 computer_*、硬调被
     respond: async (body, { kind }) => {
       if (kind !== 'main') return null;
       const users = body.messages.filter((m) => m.role === 'user');
-      const q = String(users.at(-1)?.content || '');
+      const q = String(users.at(-1)?.content || '').split('\n\n<system-reminder>')[0]; // 0.35.1 用户消息末尾带提醒
       const last = body.messages[body.messages.length - 1];
       if (!toolLists.has(q)) toolLists.set(q, (body.tools || []).map((t) => t.function.name));
       if (q.includes('慢任务')) {

@@ -13,21 +13,20 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const src = readFileSync(path.join(repoRoot, 'desktop/src/main/agent-service.mjs'), 'utf8');
 const input = readFileSync(path.join(repoRoot, 'desktop/src/main/desktop-input-win.mjs'), 'utf8');
 const skill = readFileSync(path.join(repoRoot, 'desktop/skills/computer-use/SKILL.md'), 'utf8');
-const guidance = src.slice(src.indexOf('const AUTOMATION_GUIDANCE'), src.indexOf("].join('\\n');", src.indexOf('const AUTOMATION_GUIDANCE')));
+// 0.35.1：一行摘要从系统提示词搬进 computer_screenshot / computer_action 的工具说明
+const line = (name) => src.split('\n').find((l) => l.includes(`name: '${name}'`)) || '';
+const guidance = line('computer_screenshot') + line('computer_action');
 
-test('常驻提示：只留一行摘要（先窗口不先全屏 + 复用截图 + 复查一张 + 全屏五种用途）', () => {
-  assert.match(guidance, /桌面操作顺序：\*\*先拍目标窗口/, '常驻必须有一行顺序摘要');
+test('工具说明：一行摘要（先窗口不先全屏 + 复用截图 + 复查一张 + 全屏限定用途）', () => {
+  assert.match(guidance, /先拍目标窗口（target:"window"，不先全屏）/, '必须有顺序摘要');
   assert.match(guidance, /复用同一 screenshot_id/, '摘要要提复用截图');
   assert.match(guidance, /全屏只在不知道是哪个窗口/, '摘要要提全屏的限定用途');
-  assert.match(guidance, /细节见 \/computer-use 技能/, '摘要要指向技能文件');
+  assert.match(guidance, /完整流程见 \/computer-use 技能/, '摘要要指向技能文件');
 });
 
-test('常驻提示：不得把整段流程塞回系统提示（防压缩预算回归）', () => {
-  // 880 字的五阶段全文若回到常驻提示，3 万 token 窗口会提前撞线
-  assert.ok(!guidance.includes('**桌面操作标准流程（按阶段走，别跳步）**'),
-    '完整五阶段流程不得写进常驻系统提示（会挤爆小窗口模型的压缩预算）');
-  // 粗口径：AUTOMATION_GUIDANCE 总长有上限（当前约 4.5k 字符，留 6k 余量）
-  assert.ok(guidance.length < 6000, `AUTOMATION_GUIDANCE 不应超过 6000 字符（实际 ${guidance.length}）——长指引放技能文件`);
+test('工具说明：不得把整段流程塞进说明（长指引放技能文件）', () => {
+  assert.ok(!guidance.includes('**桌面操作标准流程（按阶段走，别跳步）**'), '完整五阶段流程只在技能文件里');
+  assert.ok(guidance.length < 6000, `两个工具说明合计不应超过 6000 字符（实际 ${guidance.length}）——长指引放技能文件`);
 });
 
 test('技能文件：五阶段齐全 + 全屏五种用途 + region 配额（详情在这里）', () => {

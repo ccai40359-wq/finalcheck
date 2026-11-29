@@ -19,6 +19,7 @@ import AskUserCard from './AskUserCard.jsx';
 import CompactionStatus from './CompactionStatus.jsx';
 import { TodoPanel, TodoHistoryRow } from './TodoCard.jsx';
 import BgTasksPanel from './BgTasksPanel.jsx';
+import { useFlag } from '../lib/flag-store.mjs';
 
 // 技能 chip：金色符号 + 名称，细底无边框（不是药丸）；title 只在 hover 时暴露 playbook id
 function SkillChips({ skills }) {
@@ -96,7 +97,7 @@ const PHONE_WINDOW = 30;
 
 function MessageList({
   messages, activeId, providers, artifactPath, openWorkflowRaw, setOpenWorkflowRaw,
-  scrollRef, stickRef, jumpingRef, showJump, setShowJump,
+  scrollRef, stickRef, jumpingRef, jumpFlag,
   y, onSendRecover, onOpenArtifact, onEditMessage, onOpenStep, onRewindFiles,
   askCards = [], onAskUserAnswer = null, compaction = null
 }) {
@@ -125,6 +126,7 @@ function MessageList({
   useEffect(() => () => { cvOffReleaseRef.current?.(); }, []); // 卸载时摘掉（DOM 一起没了，但定时器要清）
 
   // 只有用户本来就在底部附近才自动跟随；往上看历史时保持不动（判定逻辑与拆分前一致）
+  const setShowJump = jumpFlag.set; // 0.35.1：箭头显隐只刷新箭头自己（见 lib/flag-store.mjs）
   const handleScroll = (e) => {
     const el = e.currentTarget;
     const stuck = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -411,12 +413,7 @@ function MessageList({
         </div>
       </div>
       {/* 不在底部时：底部居中的回到底部箭头（不挡输入框、不压 WorkingStatus） */}
-      {showJump && (
-        <button type="button" data-testid="scroll-bottom" onClick={jumpToBottom} title={t('回到底部')}
-          className="absolute bottom-2 left-1/2 z-20 flex h-[30px] w-[30px] -translate-x-1/2 items-center justify-center rounded-full border border-gold/45 bg-cardHover/80 text-goldSoft shadow-lg backdrop-blur-md transition-all duration-200 motion-reduce:transition-none hover:border-gold hover:bg-gold/20 hover:text-ink">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12l7 7 7-7" /></svg>
-        </button>
-      )}
+      <JumpToBottom flag={jumpFlag} onClick={jumpToBottom} />
       {/* 验收单浮层：absolute 覆盖在消息列右上角，不占宽、不随消息滚动；
           透明区域 pointer-events-none（可穿透滚动），只有卡片/chip 可交互。 */}
       {/* 0.33.5：后台任务胶囊放在验收单上面（同一个右上角浮层列） */}
@@ -431,4 +428,17 @@ function MessageList({
 // 0.34.6 打字回显提速：消息树是大头（长会话上千节点），memo 掉「敲一个键整棵树重调和」——
 // props 里值类型（messages/activeId/artifactPath/showJump/openWorkflowRaw…）浅比较即可挡住键击，
 // 回调由 App 侧 latest-ref 包装保持引用稳定（见 App.jsx 的 msgApi）。流式/切会话等真变化照常触发。
+// 0.35.1「回到底部」箭头单独订阅开关：底部附近滑动时它反复显隐，只重渲染这一个按钮，
+// 不再连带 App 和整个消息列表（用户 434 条消息的会话以前每次约 200ms，底部滑动明显卡）。
+function JumpToBottom({ flag, onClick }) {
+  const show = useFlag(flag);
+  if (!show) return null;
+  return (
+    <button type="button" data-testid="scroll-bottom" onClick={onClick} title={t('回到底部')}
+      className="absolute bottom-2 left-1/2 z-20 flex h-[30px] w-[30px] -translate-x-1/2 items-center justify-center rounded-full border border-gold/45 bg-cardHover/80 text-goldSoft shadow-lg backdrop-blur-md transition-all duration-200 motion-reduce:transition-none hover:border-gold hover:bg-gold/20 hover:text-ink">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12l7 7 7-7" /></svg>
+    </button>
+  );
+}
+
 export default React.memo(MessageList);

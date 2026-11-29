@@ -6,6 +6,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.1] - 2026-11-29
+
+This release makes the AI keep its word: when it says "I'll check back in a few minutes" it really does, and a long task that goes wrong can wake it up right away.
+
+### Added
+
+- **The AI can schedule its own check-ins**: when it says "I'll look at the training every few minutes", it now sets a real timed wake-up (with a repeat count, cancelled by the AI when no longer needed; a "wake-up triggered" notice appears in the chat) and comes back on time to read the log and report; before, it only promised and never woke up on its own.
+- **Background tasks can wake the AI immediately**: a line starting with `[ALERT]` in a background command's output (for example a monitor script spotting full VRAM, a sudden slowdown or a NaN loss) reaches the AI at once while the task keeps running, instead of waiting for it to finish.
+- **Every command says what it is for**: the timeline, background task panel and completion notices show a one-line purpose such as "check the training process is still alive" instead of a long raw command; expanding still shows the full command. Browser and desktop clicks and typing each carry a short note too.
+
+### Fixed
+
+- **Scrolling near the bottom of the message list no longer stutters**: each scroll step near the bottom used to redraw the whole interface (one measured scroll had 8 long tasks and 1.4 s of jank); now only the "jump to bottom" button updates.
+
+### Improved
+
+- **System prompt rewritten**: restructured after Claude Code into sections of short, actionable principles, without historical patches, specific app names or incident stories; browser and desktop rules moved into those tools' descriptions so they only take context when used. The dev-mode prompt went from about 8,000 to about 5,200 characters.
+- **A short reminder after each message**: for tasks it reminds the AI to size the job and split independent work; for questions it reminds it to label untested claims as guesses; after you say "hold on" it keeps answering only until you say "go". The reminders are identical every turn, so prompt caching is not broken.
+- **Hard rules for long training runs**: measure peak VRAM on the longest sample first; write logs to a file unfiltered; on Windows / WSL, VRAM sitting at the limit is treated as a fault (it silently spills to shared memory and runs dozens of times slower).
+
 ## [0.35.0] - 2026-11-29
 
 This release makes the AI work more like a senior engineer leading the job: opinionated, well-judged, and brief.

@@ -107,24 +107,21 @@ test('region: 捕获路径按原生分辨率取帧并零重采样裁剪', () => 
   assert.match(geoSrc, /只校验不 clamp|绝不悄悄改参数|不能为负数/);
 });
 
-test('region: AUTOMATION_GUIDANCE 含三条新教条关键词（audit 与 dev 共用同一 const）', () => {
-  const guidance = serviceSrc.slice(
-    serviceSrc.indexOf('const AUTOMATION_GUIDANCE = ['),
-    serviceSrc.indexOf("].join('\\n');", serviceSrc.indexOf('const AUTOMATION_GUIDANCE = ['))
-  );
-  assert.ok(guidance.length > 0, 'AUTOMATION_GUIDANCE 常量必须存在');
-  // 教条 1：提交/发送/保存优先点大按钮，Enter/快捷键只是兜底
-  assert.match(guidance, /Enter\/Ctrl\+Enter/);
-  assert.match(guidance, /快捷键只是兜底/);
+// 0.35.1：桌面操作教条从系统提示词搬进 computer_* 的工具说明（对齐 Claude Code：工具细则跟着工具走）
+test('region: 三条桌面教条写在 computer_* 工具说明里', () => {
+  const line = (name) => serviceSrc.split('\n').find((l) => l.includes(`name: '${name}'`)) || '';
+  const action = line('computer_action');
+  const shot = line('computer_screenshot');
+  // 教条 1：提交/发送/保存优先点按钮，Enter/快捷键只是兜底
+  assert.match(action, /Enter \/ Ctrl\+Enter/);
+  assert.match(action, /快捷键只是兜底/);
   // 教条 2：键盘动作前确认焦点在目标控件
-  assert.match(guidance, /焦点在目标控件/);
-  assert.match(guidance, /按错.*不报错|按错了也不报错/);
+  assert.match(action, /焦点在目标控件/);
+  assert.match(action, /按错了也不报错/);
   // 教条 3：region 两段式用法
-  assert.match(guidance, /先全屏定位大概位置/);
-  assert.match(guidance, /region 拍/);
-  // 两处引用（audit/dev 的 SYSTEM_BASE 与 SYSTEM_DEV_BASE）仍指向同一 const
-  const references = serviceSrc.split('\n').filter((l) => l.trim() === 'AUTOMATION_GUIDANCE,').length;
-  assert.equal(references, 2, 'AUTOMATION_GUIDANCE 必须仍被 audit/dev 两处引用');
+  assert.match(shot, /先全屏定位大概位置/);
+  assert.match(shot, /传 region/);
+  assert.ok(!serviceSrc.includes('const AUTOMATION_GUIDANCE'), '系统提示词里不再常驻自动化细则');
 });
 
 test('region: computer_screenshot schema 暴露 region 参数', () => {

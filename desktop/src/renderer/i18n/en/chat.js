@@ -412,6 +412,7 @@ export const EN_CHAT = {
   '后台命令 {id}': 'Background command {id}',
   '⚙ {what} {status}，结果已交给 AI': '⚙ {what}: {status}; the result was handed to the AI',
   '（后台任务已结束，请查看结果并继续）': '(Background task finished; review the result and continue)',
+  '（后台任务发出告警，请查看并处理）': '(A background task raised an alert; check it and handle it)',
   // 0.33.6 browser subagent
   '浏览器测试': 'Browser test',
   // 0.33.7 后台任务终端窗口

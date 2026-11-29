@@ -326,14 +326,14 @@ test('schema: browser_navigate 的 mode 覆盖三模式，描述要求先问用�
   assert.match(nav.description, /不要自己拍板/);
 });
 
-test('常驻提示: 要求先问三选一 + 真 Edge 连上后不许用 computer_*（且仍守住 6k 上限）', () => {
-  const a = promptSrc.indexOf('const AUTOMATION_GUIDANCE');
-  const b = promptSrc.indexOf('].join(', a);
-  const guidance = promptSrc.slice(a, b);
-  assert.match(guidance, /ask_user 问「一次性无痕 \/ 长期保留 \/ 接我自己的 Edge」三选一/, '常驻要写清三选一');
-  assert.match(guidance, /不要自己拍板/);
-  assert.match(guidance, /绝不能用 computer_\* 去拍或聚焦浏览器窗口/, '混用禁令必须在常驻提示里');
-  assert.ok(guidance.length < 6000, `常驻提示不得超过 6000 字符（实际 ${guidance.length}）`);
+// 0.35.1：浏览器细则从系统提示词搬进 browser_navigate 的工具说明（只在浏览器工具出现时才占 token，对齐 Claude Code）
+test('工具说明: 要求先问三选一 + 真 Edge 连上后不许用 computer_*（系统提示词里不再常驻）', () => {
+  const nav = AGENT_TOOLS_SCHEMA.find((x) => x.function.name === 'browser_navigate').function.description;
+  assert.match(nav, /一次性无痕 \/ 长期保留 \/ 接我自己的 Edge/, '要写清三选一');
+  assert.match(nav, /不要自己拍板/);
+  assert.match(nav, /不要用 computer_\* 去拍或聚焦浏览器窗口/, '混用禁令');
+  assert.match(nav, /扫码登录是用户自己的动作，不要代劳/);
+  assert.ok(!/const AUTOMATION_GUIDANCE/.test(promptSrc), '系统提示词里不再有自动化细则常量');
 });
 
 test('技能文件: 三选一流程 + 混用禁令 + 扫码不代劳都写在技能里（详情不占常驻）', () => {

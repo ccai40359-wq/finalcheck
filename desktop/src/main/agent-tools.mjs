@@ -904,7 +904,7 @@ export function collectInjectedScriptBodies(cmd, cwd = null) {
   return { files, bodies };
 }
 
-export function createAgentTools({ repoRoot, permissions, recordAudit = async () => {}, playbookRoot, runWorkflow = null, projectPath = null, policy = null, hooksConfig = null, hooksRunner = null, sessionId = null, cwd = null, signal = null, commandIdleMs = DEFAULT_COMMAND_IDLE_MS, askUser = null, todoWrite = null, spawnAgent = null, onActivity = null, requireAuditIntent = null, shellAppRoot = null, aclSandbox = undefined, userStatedTier = null, getDesktopToolsAsync = null, browserSessionPolicy = null, onBrowserFirstUse = null, getBrowserRealAsync = null, browserUserDataDir = null, browserChoice = null, ensureViewHostAsync = null, mcp = null, permissionRules = null, webSearchConfig = null, webFetchImpl = null, planMode = null, desktopGate = null, bgTasks = null, commandYieldMs = DEFAULT_COMMAND_YIELD_MS } = {}) {
+export function createAgentTools({ repoRoot, permissions, recordAudit = async () => {}, playbookRoot, runWorkflow = null, projectPath = null, policy = null, hooksConfig = null, hooksRunner = null, sessionId = null, cwd = null, signal = null, commandIdleMs = DEFAULT_COMMAND_IDLE_MS, askUser = null, todoWrite = null, spawnAgent = null, onActivity = null, requireAuditIntent = null, shellAppRoot = null, aclSandbox = undefined, userStatedTier = null, getDesktopToolsAsync = null, browserSessionPolicy = null, onBrowserFirstUse = null, getBrowserRealAsync = null, browserUserDataDir = null, browserChoice = null, ensureViewHostAsync = null, mcp = null, permissionRules = null, webSearchConfig = null, webFetchImpl = null, planMode = null, desktopGate = null, bgTasks = null, commandYieldMs = DEFAULT_COMMAND_YIELD_MS, wakeups = null } = {}) {
   let askedThisTurn = false; // 本回合已经通过 ask_user 问过用户（验收前置闸据此放行）
   // 0.31.1：本会话内用户已经选过的浏览器模式（主进程按 sessionId 存，跨回合有效）。
   // createAgentTools 每个回合重建一次——把记忆放在这里会让「同一任务里连续导航」每轮都弹卡。
@@ -1736,7 +1736,7 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
       const yieldMs = bgTasks ? (yieldRaw === undefined || yieldRaw === null ? Number(commandYieldMs) || 0 : Math.max(0, Number(yieldRaw) || 0)) : 0;
       // 0.34.6（用户：「所有的东西都要有目的」）：转后台的命令必须带一句人话目的（label），
       // 任务面板和完成通知都显示它；模型没传时退回原始命令，不额外猜。
-      const bgLabel = String(args?.label || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+      const bgLabel = String(args?.label || args?.description || '').trim() // 0.35.1：也认 Claude Code 风格的 description.replace(/\s+/g, ' ').slice(0, 80);
       const onDetach = bgTasks ? ({ pid, reason, stdout, stderr, kill }) => {
         const r = bgTasks.start({ sessionId, kind: 'command', title: bgLabel || cmd.replace(/\s+/g, ' ').slice(0, 160), command: cmd, detail: String(runCwd || ''), pid, stop: kill });
         if (r?.error) return null;
@@ -2439,6 +2439,38 @@ ${expr.slice(0, 400)}`, ...approvalScope });
         return { id, status: r.task.status, ...(r.task.exitCode !== undefined ? { exitCode: r.task.exitCode } : {}), result: notice?.notice || bgTasks.noticeText(id) };
       }
       return { error: `未知 action：${action}（可用 list / output / wait / stop）` };
+    };
+  }
+
+  // 0.35.1 定时唤醒（对齐 Claude Code 的 ScheduleWakeup）：说「过 N 分钟回来看」就真的设一个，
+  // 到点系统以一条消息叫醒本会话。只给主 agent（wakeups 由 ipc-agent 注入）。
+  if (wakeups && typeof wakeups.add === 'function') {
+    tools.schedule_wakeup = async (args) => {
+      const a = args || {};
+      const action = String(a.action || 'add');
+      if (action === 'list') return { wakeups: await wakeups.list() };
+      if (action === 'cancel') {
+        const id = String(a.id || '').trim();
+        if (!id) return { error: 'cancel 需要 id（先用 action:"list" 看）' };
+        return await wakeups.remove(id);
+      }
+      if (action !== 'add') return { error: `未知 action：${action}（可用 add / list / cancel）` };
+      const minutes = Number(a.delay_minutes);
+      if (!Number.isFinite(minutes) || minutes < 1) return { error: 'delay_minutes 至少 1 分钟' };
+      if (minutes > 7 * 24 * 60) return { error: 'delay_minutes 最多 7 天' };
+      const what = String(a.prompt || '').trim();
+      if (!what) return { error: '缺少 prompt：写清到点后要做什么（如「看训练日志最后 50 行，确认 loss 在降、显存没顶满」）' };
+      const label = String(a.label || what).replace(/\s+/g, ' ').trim().slice(0, 60);
+      const times = Math.max(1, Math.min(100, Math.floor(Number(a.times) || 1)));
+      // wakeups.repeat：0=只跑一次；正整数=总共跑几次（advanceDue 每跑一次减一）
+      const r = await wakeups.add({
+        prompt: `【定时唤醒】这是你之前用 schedule_wakeup 设的检查，不是用户的新消息。\n要做的事：${what}`,
+        delayMs: Math.round(minutes * 60000),
+        repeat: times === 1 ? 0 : times,
+        label
+      });
+      if (!r?.ok) return { error: r?.error || '定时唤醒没建成' };
+      return { ok: true, id: r.item.id, label, first_in_minutes: minutes, times, note: times > 1 ? `每 ${minutes} 分钟一次，共 ${times} 次；不需要了用 action:"cancel"。` : '到点系统会叫醒你。' };
     };
   }
 

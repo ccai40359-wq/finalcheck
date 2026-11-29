@@ -109,7 +109,7 @@ test('turn-context：JSONL 追加→读回；损坏行跳过；裁剪到上限',
 
 test('dev 轨含「多条发现并行修」fanout 纪律与诚实汇报要求', async () => {
   const dev = await getSystemPromptParts('dev');
-  assert.match(dev.base, /多条独立发现并行修/);
-  assert.match(dev.base, /depends_on 全部空数组并行/);
-  assert.match(dev.base, /修复失败的发现如实列「未修好 \+ 原因」/);
+  assert.match(dev.base, /≥3 条互不依赖的发现用 run_workflow 扇出修复/);
+  assert.match(dev.base, /depends_on 全部空数组/);
+  assert.match(dev.base, /修不好就如实写「未修好 \+ 原因」/);
 });

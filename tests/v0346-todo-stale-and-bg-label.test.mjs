@@ -95,17 +95,18 @@ test('中断的回复也算「已结束的一轮」：AI 被打断后没更新�
 
 // ---------- ② 后台命令必须写明目的 ----------
 
-test('run_command schema 有 label 参数，描述写明「转后台必须传」', () => {
+test('run_command schema 有 label 参数，且必填（0.35.1：每条命令都写目的）', () => {
   const at = appService.indexOf("name: 'run_command'");
   assert.ok(at >= 0, 'run_command schema 被改名或删掉了');
   const schema = appService.slice(at, at + 6000);
   assert.match(schema, /label: \{ type: 'string', maxLength: 80/, 'label 参数必须存在');
-  assert.match(schema, /必须传 label/, '描述里必须写明转后台必须传 label');
-  assert.match(schema, /后台任务面板和完成通知都靠它/, '说明 label 的用途（面板+完成通知）');
+  assert.match(schema, /每条命令都传 label/, '描述里写明每条命令都传 label');
+  assert.match(schema, /后台任务面板、完成通知都显示它/, '说明 label 的用途（时间线+面板+完成通知）');
+  assert.match(schema, /required: \['command', 'label'\]/, 'label 必填');
 });
 
 test('登记后台任务时 title 用 label，没传退回原始命令', () => {
-  assert.match(agentTools, /const bgLabel = String\(args\?\.label \|\| ''\)\.trim\(\)/, 'label 从 args 读取并归一化');
+  assert.match(agentTools, /const bgLabel = String\(args\?\.label \|\| args\?\.description \|\| ''\)\.trim\(\)/,'label 从 args 读取并归一化');
   assert.match(agentTools, /title: bgLabel \|\| cmd\.replace\(\/\\s\+\/g, ' '\)\.slice\(0, 160\)/, 'title 优先 label，缺省退回原始命令（老行为不变）');
   assert.ok(agentTools.indexOf('const bgLabel') < agentTools.indexOf('bgTasks.start'),
     'bgLabel 必须在 bgTasks.start 之前算好');
@@ -137,7 +138,7 @@ test('效率策略：dev 轨提示词写明「分工 + 后台」子代理用法�
   const appSvc = read('desktop/src/main/agent-service.mjs');
   // 钉住策略行在 SYSTEM_DEV_BASE 里（audit 轨保持自己的纪律不动）
   const dev = appSvc.slice(appSvc.indexOf('const SYSTEM_DEV_BASE = ['), appSvc.indexOf('const SYSTEM_DEV_BASE = [') + 8000);
-  assert.match(dev, /分工提速/, 'dev 轨必须有分工策略行');
+  assert.match(dev, /# 分工与并行/, 'dev 轨必须有分工一节');
   assert.match(dev, /同一次回复里调用多个 spawn_agent/, '互不依赖的部分同一次回复派多个子代理');
   assert.match(dev, /background:true 派到后台/, '长活直接派后台');
 });

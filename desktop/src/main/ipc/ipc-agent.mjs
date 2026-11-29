@@ -154,9 +154,43 @@ export function registerAgentIpc({
     onFinish: (task) => {
       markTaskEnd(task.status === 'done', true);
       if (!state.activeChats.has(task.sessionId)) sendToWin('finalcheck:bg-task-done', { sessionId: task.sessionId, id: task.id, title: task.title, status: task.status });
+    },
+    // 0.35.1：后台命令打出 [ALERT] 行 → 和完成一样叫醒模型（回合中随 Steer 注入；空闲时界面自动起一轮）
+    onAlert: (task) => {
+      try { attention?.markAttention?.(getWin(), 'done', 'FinalCheck：后台任务告警'); } catch { /* 忽略 */ }
+      if (!state.activeChats.has(task.sessionId)) sendToWin('finalcheck:bg-task-done', { sessionId: task.sessionId, id: task.id, title: task.title, status: task.status, alert: true });
     }
   });
   state.bgTasks = bgTasks;
+
+  // 0.35.1 模型自己的定时唤醒：直接用已有的定时唤醒调度器（必须 engineUrl 加载，和 index.mjs 同一个模块实例）。
+  let wakeMods = null;
+  const loadWakeMods = async () => wakeMods ??= Promise.all(typeof engineUrl === 'function'
+    ? [import(engineUrl('desktop/src/main/wakeup-scheduler.mjs')), import(engineUrl('desktop/src/main/wakeups.mjs'))]
+    : [import('../wakeup-scheduler.mjs'), import('../wakeups.mjs')]);
+  const modelWakeups = (sessionId) => ({
+    async add({ prompt, delayMs, repeat, label }) {
+      const [sched, core] = await loadWakeMods();
+      if (!sched.isRunning()) return { ok: false, error: '定时唤醒调度器没在运行（无界面的环境里用不了）' };
+      const made = core.createWakeup({ sessionId, prompt, delayMs, repeat, label });
+      if (!made.ok) return made;
+      const r = await sched.addWakeup({ ...made.item });
+      return r;
+    },
+    async list() {
+      const [sched, core] = await loadWakeMods();
+      const now = Date.now();
+      return sched.listWakeups().filter((it) => it.sessionId === String(sessionId))
+        .map((it) => ({ id: it.id, label: it.label, in: core.humanizeIn(Number(it.nextAt) - now), repeat: it.repeat, enabled: it.enabled !== false, runCount: it.runCount || 0 }));
+    },
+    async remove(id) {
+      const [sched] = await loadWakeMods();
+      const mine = sched.listWakeups().some((it) => it.id === String(id) && it.sessionId === String(sessionId));
+      if (!mine) return { ok: false, error: `本会话没有这个定时唤醒：${id}` };
+      const r = await sched.removeWakeup(String(id));
+      return r;
+    }
+  });
   ipcMain.handle('finalcheck:bg-tasks-list', (_e, sessionId = null) => ({ tasks: bgTasks.list(sessionId), pending: bgTasks.hasUndelivered(sessionId) }));
   ipcMain.handle('finalcheck:bg-task-stop', (_e, id = '') => bgTasks.stop(String(id), { by: 'user' }));
   ipcMain.handle('finalcheck:bg-task-output', (_e, id = '') => {
@@ -1432,6 +1466,8 @@ export function registerAgentIpc({
         spawnAgent,
         // 0.33.5 后台任务：命令跑久了转后台 / 后台子代理 / background_task 工具（只给主 agent）
         ...(sessionId ? { bgTasks, commandYieldMs: cfg.commandYieldMs ?? undefined } : {}),
+        // 0.35.1 定时唤醒（schedule_wakeup）：只给主 agent；到点走用户 /wake 同一条路径起回合
+        ...(sessionId ? { wakeups: modelWakeups(sessionId) } : {}),
         // 桌面操作 + 浏览器操作（2026-11-21）：只给主 agent。懒加载，未就绪时返回 null，
         // 工具表里就不出现这两个工具（纯 Node / 测试台里本来也用不了）。
         getDesktopToolsAsync: async () => {

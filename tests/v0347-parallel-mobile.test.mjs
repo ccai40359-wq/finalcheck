@@ -24,24 +24,56 @@ test('意图：要动手的才分工，提问 / 做计划 / 「先别动」照�
   for (const s of doIt) assert.equal(turnIntent(s), 'do', s);
   for (const s of ask) assert.equal(turnIntent(s), 'ask', s);
   assert.equal(dispatchNote('今天几号'), null);
-  assert.match(dispatchNote('帮我写三个脚本'), /同一次回复里一起发/);
+  assert.match(dispatchNote('帮我写三个脚本'), /同一次回复里派多个 spawn_agent 并行/);
 });
 
-test('本回合调度：dev 轨、要动手的消息 → 用户消息后面带一条分工提醒；提问不带', async () => {
+// 0.35.1：提醒接在每条用户消息正文末尾（对齐 Claude Code 的 <system-reminder>），每轮重建一字不差
+test('回合提醒：dev 轨要动手 → 用户消息末尾带分工提醒；提问只带事实提醒；审计轨不带分工', async () => {
   const bodies = [];
   const fetchImpl = async (_u, init) => { bodies.push(JSON.parse(init.body)); return say('好'); };
   const tools = { spawn_agent: async () => ({ ok: true }) };
-  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: [{ role: 'user', content: '帮我在 tools/ 下写三个独立的数据脚本并各自跑通' }] });
-  const msgs = bodies[0].messages;
-  const at = msgs.findIndex((m) => m.content === DISPATCH_NOTE);
-  assert.ok(at > 0, '要动手的任务应带本回合调度');
-  assert.equal(msgs[at - 1].role, 'user', '调度提醒紧跟在用户消息后面');
+  const ask = '帮我在 tools/ 下写三个独立的数据脚本并各自跑通';
+  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: [{ role: 'user', content: ask }] });
+  const last = bodies[0].messages.at(-1);
+  assert.equal(last.role, 'user', '最后一条仍是用户消息（不插额外的 system 消息）');
+  assert.equal(last.content, `${ask}\n\n${DISPATCH_NOTE}`, '提醒接在正文末尾');
+  assert.ok(!bodies[0].messages.slice(1).some((m) => m.role === 'system' && /system-reminder/.test(m.content)), '不插中途 system 消息');
   bodies.length = 0;
   await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: [{ role: 'user', content: 'qlora 是什么？' }] });
-  assert.ok(!bodies[0].messages.some((m) => m.content === DISPATCH_NOTE), '提问不带调度');
+  const q = bodies[0].messages.at(-1).content;
+  assert.ok(!q.includes(DISPATCH_NOTE), '提问不带调度');
+  assert.match(q, /<system-reminder>[\s\S]*写明「推测」/, '提问带事实提醒');
   bodies.length = 0;
   await runAgentTurn({ config: cfg(), roleMode: 'audit', tools, fetchImpl, messages: [{ role: 'user', content: '帮我写三个脚本' }] });
-  assert.ok(!bodies[0].messages.some((m) => m.content === DISPATCH_NOTE), '审计轨不带');
+  assert.ok(!bodies[0].messages.at(-1).content.includes('spawn_agent 并行'), '审计轨不带分工');
+  bodies.length = 0;
+  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools: {}, fetchImpl, messages: [{ role: 'user', content: ask }] });
+  assert.equal(bodies[0].messages.at(-1).content, ask, '子代理（没有 spawn_agent）不带提醒');
+});
+
+test('回合提醒：每轮重建时历史里的提醒一字不差（前缀缓存不断），「先别动」一直有效到放行', async () => {
+  const bodies = [];
+  const fetchImpl = async (_u, init) => { bodies.push(JSON.parse(init.body)); return say('好'); };
+  const tools = { spawn_agent: async () => ({ ok: true }) };
+  const h1 = [{ role: 'user', content: '先别动，给我个迁移计划' }];
+  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: h1 });
+  const h2 = [...h1, { role: 'assistant', content: '计划：…' }, { role: 'user', content: '第二步怎么做？' }];
+  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: h2 });
+  const h3 = [...h2, { role: 'assistant', content: '…' }, { role: 'user', content: '开始吧' }];
+  await runAgentTurn({ config: cfg(), roleMode: 'dev', tools, fetchImpl, messages: h3 });
+  const [r1, r2, r3] = bodies.map((b) => b.messages);
+  assert.deepEqual(r2.slice(0, r1.length), r1, '第 2 轮的前缀与第 1 轮完全一致');
+  assert.deepEqual(r3.slice(0, r2.length), r2, '第 3 轮的前缀与第 2 轮完全一致');
+  assert.match(r2.at(-1).content, /先别动手 \/ 只要计划/, '「先别动」之后的提问继续按先别动处理');
+  assert.match(r3.at(-1).content, /这条要你动手/, '「开始吧」放行');
+});
+
+test('回合提醒：定时唤醒 / 后台结果走自动提醒；回合中途注入的不带', async () => {
+  const { turnReminder } = await import('../desktop/src/main/agent-service.mjs');
+  assert.match(turnReminder('【定时唤醒】这是你之前用 schedule_wakeup 设的检查').note, /系统自动送来的/);
+  assert.match(turnReminder('（后台任务已结束，请查看结果并继续）').note, /系统自动送来的/);
+  assert.equal(turnReminder('【后台任务完成】bg-1 命令已完成').note, null);
+  assert.equal(turnReminder('【Steer】顺便看下日志').note, null);
 });
 
 test('一个人串行做了 8 次工具还没分工 → 提醒一次；派过子代理就不提', async () => {
@@ -102,11 +134,11 @@ test('显卡：解析 nvidia-smi、写进运行环境；没 N 卡说明用 CPU',
 
 test('dev 提示词：分工法写成可照做的条目、显卡看运行环境', async () => {
   const dev = (await getSystemPromptParts('dev')).base;
-  assert.match(dev, /分工提速/);
+  assert.match(dev, /# 分工与并行/);
   assert.match(dev, /第一次回复就在同一次回复里调用多个 spawn_agent/);
-  assert.match(dev, /只能一个人做，自己按顺序做，不要硬拆/);
-  assert.match(dev, /看「运行环境」里的显卡信息/);
-  assert.ok(dev.indexOf('先判断这条消息要的是什么') < dev.indexOf('分工提速'), '问还是做的判断仍然在最前');
+  assert.match(dev, /自己按顺序做，不要硬拆/);
+  assert.match(dev, /看「运行环境」里的显卡/);
+  assert.ok(dev.indexOf('# 先判断用户要什么') < dev.indexOf('# 分工与并行'), '问还是做的判断仍然在最前');
 });
 
 test('手机打开会话：正文一字不动，工具输出 / 思考截短，界面要用的工具和最近几条原样', () => {

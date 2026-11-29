@@ -2,6 +2,7 @@
 // 仅两个视图：「对话」（默认）与「模型设置」（左下角齿轮进入）
 // 拆分后 App 只保留状态 / effects / handler 与编排；展示与弹层在 components/ 下按职责分开。
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createFlag } from './lib/flag-store.mjs';
 import SettingsPage from './pages/SettingsPage.jsx';
 import { api } from './lib/ui.jsx';
 import { mergeRunningRun, shouldReloadSessionFromDisk } from './lib/session-restore.mjs';
@@ -134,6 +135,7 @@ const unwrapIpc = (r) => {
 };
 
 export default function App() {
+  if (typeof window !== 'undefined') window.__appRenders = (window.__appRenders || 0) + 1; // 探针计数（滚动 / 打字卡顿定位用）
   const y = api(); // window.finalcheck（浏览器直开时为空 → 仅壳）
   useLanguage(); // 订阅语言状态：设置页切换语言后整棵界面重渲染（t() 读的是最新语言）
   const [page, setPage] = useState('chat');
@@ -255,7 +257,11 @@ export default function App() {
   const [ctxStats, setCtxStats] = useState(null);
   const [attachments, setAttachments] = useState([]); // [{path,name,size,preview}]
   const [pastedBlocks, setPastedBlocks] = useState([]); // 长粘贴文本块：[{id,text,lines,expanded}]（发送时并入正文）
-  const [showJump, setShowJump] = useState(false); // 聊天区不在底部时显示「回到底部」按钮
+  // 聊天区不在底部时显示「回到底部」按钮。0.35.1：不再是 App 级 state——底部附近滑动时箭头反复显隐，
+  // 每次都让整个 App + 消息列表重渲染（用户长会话一次约 200ms，底部滑动卡顿的根因）。改成只有箭头自己订阅的小开关。
+  const jumpFlagRef = useRef(null);
+  if (!jumpFlagRef.current) jumpFlagRef.current = createFlag(false);
+  const setShowJump = jumpFlagRef.current.set;
   const [stepView, setStepView] = useState(null); // 右侧子代理上下文面板：{sessionId, stepId, name, role}
   // 0.32.0：右栏多标签（产物 / 内嵌浏览器 / 子代理并存）。归约逻辑在 lib/rail-tabs.mjs。
   const [rail, setRail] = useState(() => emptyRail());
@@ -1880,7 +1886,9 @@ export default function App() {
       setQueueBySession((prev) => {
         const cur = prev[sid] || [];
         if (cur.some((m) => m?.bgAuto)) return prev; // 已经有一条在等：一条就能把所有结果一起送达
-        return { ...prev, [sid]: enqueue(cur, { id: nextQueueId(), text: t('（后台任务已结束，请查看结果并继续）'), pasted: [], previews: [], bgAuto: true }) };
+        // 0.35.1：p.alert = 后台命令中途打出了 [ALERT] 行（任务还在跑）
+        const text = p?.alert ? t('（后台任务发出告警，请查看并处理）') : t('（后台任务已结束，请查看结果并继续）');
+        return { ...prev, [sid]: enqueue(cur, { id: nextQueueId(), text, pasted: [], previews: [], bgAuto: true }) };
       });
     });
   }, []);
@@ -2308,7 +2316,7 @@ export default function App() {
                 messages={chatMessages} activeId={activeId} providers={providers} artifactPath={currentRailTab?.kind === 'artifact' ? currentRailTab.payload.path : null}
                 openWorkflowRaw={openWorkflowRaw} setOpenWorkflowRaw={setOpenWorkflowRaw}
                 scrollRef={scrollRef} stickRef={stickRef} jumpingRef={jumpingRef}
-                showJump={showJump} setShowJump={setShowJump} y={y}
+                jumpFlag={jumpFlagRef.current} y={y}
                 onSendRecover={msgApi.onSendRecover}
                 onOpenArtifact={msgApi.onOpenArtifact} onEditMessage={msgApi.onEditMessage} onOpenStep={msgApi.onOpenStep} onRewindFiles={busy ? null : msgApi.onRewindFiles}
                 compaction={compaction}

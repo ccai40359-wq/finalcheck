@@ -51,23 +51,18 @@ test('cu-0300/4: 显式 resumeCuMode 导出（外部恢复入口）且 setCuMode
 
 // ---- 追加项 5：窗口状态变更必须走 computer_* ----
 
-const guidance = serviceSrc.slice(
-  serviceSrc.indexOf('const AUTOMATION_GUIDANCE = ['),
-  serviceSrc.indexOf("].join('\\n');", serviceSrc.indexOf('const AUTOMATION_GUIDANCE = ['))
-);
+// 0.35.1：这条规则写在 computer_action 的工具说明里（不再常驻系统提示词）
+const guidance = serviceSrc.split('\n').find((l) => l.includes("name: 'computer_action'")) || '';
 
-test('cu-0300/5: AUTOMATION_GUIDANCE 有「窗口操作必须 computer_*」硬规则', () => {
-  assert.match(guidance, /窗口激活\/置顶\/移动\/查找窗口这类操作\*\*必须用 computer_\* 工具\*\*/);
-  assert.match(guidance, /禁止用 run_command \+ PowerShell\/C# 脚本做窗口操作/);
-  // 五个 API 名字都要点名（模型照单执行）
+test('cu-0300/5: computer_action 说明里有「窗口操作必须 computer_*」硬规则', () => {
+  assert.match(guidance, /激活 \/ 置顶 \/ 移动窗口用 focus 动作/);
+  assert.match(guidance, /不要用 run_command 写 PowerShell \/ C# 脚本操作窗口/);
+  // API 名字都要点名（模型照单执行）
   for (const api of ['SetWindowPos', 'ShowWindow', 'SetForegroundWindow', 'AppActivate', 'SwitchToThisWindow', 'AttachThreadInput']) {
     assert.ok(guidance.includes(api), `guidance 必须点名 ${api}`);
   }
   // 只读诊断明确放行
-  assert.match(guidance, /GetWindowText\/EnumWindows\/GetWindowRect\/GetWindowLong\/Get-Process\/IsWindowVisible/);
-  // 两处引用（audit/dev）仍在
-  const references = serviceSrc.split('\n').filter((l) => l.trim() === 'AUTOMATION_GUIDANCE,').length;
-  assert.equal(references, 2);
+  assert.match(guidance, /只读诊断（GetWindowText \/ EnumWindows \/ GetWindowRect \/ Get-Process）不受限/);
 });
 
 permsMod.setMode('full'); // 审批自动放行，让注入检查成为唯一闸门

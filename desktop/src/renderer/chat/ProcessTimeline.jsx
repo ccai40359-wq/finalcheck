@@ -142,7 +142,13 @@ function toolMeta(e) {
   const p = splitPath(a.path || r.path);
   switch (e.name) {
     case 'run_command':
-      return { icon: 'terminal', label: 'Terminal', detail: oneLine(a.command || '', 260), mono: true };
+    {
+      // 0.35.1：有目的就显示目的（一眼看懂在干什么），原始命令在展开面板里
+      const purpose = String(a.label || a.description || '').trim();
+      return purpose
+        ? { icon: 'terminal', label: 'Terminal', detail: oneLine(purpose, 120) }
+        : { icon: 'terminal', label: 'Terminal', detail: oneLine(a.command || '', 260), mono: true };
+    }
     case 'read_file':
       return { icon: 'file', label: 'Read', file: p.file, dir: p.dir, extra: r.totalLines != null ? t('{n} 行', { n: r.totalLines }) : '' };
     case 'edit_file':
@@ -187,7 +193,10 @@ function toolMeta(e) {
       // 工作流：同样紧凑——行内只露 "Workflow"，步数/目标收进展开面板
       return { icon: 'tool', label: 'Workflow', detail: '' };
     default:
-      return { icon: 'tool', label: e.name, detail: summarizeToolArgs(e.name, e.args), mono: true };
+      // 0.35.1 桌面 / 浏览器动作：有 action_summary 就显示它
+      return a.action_summary
+        ? { icon: 'tool', label: e.name, detail: oneLine(String(a.action_summary), 120) }
+        : { icon: 'tool', label: e.name, detail: summarizeToolArgs(e.name, e.args), mono: true };
   }
 }
 

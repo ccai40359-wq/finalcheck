@@ -120,8 +120,8 @@ test('验收前置闸：SYSTEM_BASE 在工具说明之前硬性要求先问档�
     assert.ok(base.includes(key), `SYSTEM_BASE 缺少关键短语：${key}`);
   }
   assert.ok(base.includes('必须先调 ask_user'), '应明确要求先调 ask_user');
-  const gate = base.indexOf('验收前置（硬规则');
-  const toolLine = base.indexOf('工具可用性：');
+  const gate = base.indexOf('# 开始验收前先问清');
+  const toolLine = base.indexOf('不假设 nmap');
   const askLine = base.indexOf('向用户提问：');
   assert.ok(gate >= 0, '缺少验收前置硬规则段');
   assert.ok(toolLine >= 0, '缺少工具可用性说明');

@@ -32,10 +32,14 @@ export const BG_REPORT_MAX = 12000;           // 子代理报告进上下文的�
 export const BG_WAIT_MAX_MS = 10 * 60 * 1000; // background_task wait 最长等 10 分钟
 export const BG_MAX_RUNNING = 10;             // 每个会话同时在跑的后台任务上限（0.34.6：6→10，多子代理并发；网关限流由供应商配置兜底）
 export const BG_KEEP_FINISHED = 30;           // 每个会话保留的已结束任务条数（面板 / 查询用）
+// 0.35.1 中途告警：后台命令输出里以 [ALERT] 开头的行立刻叫醒模型（任务继续跑）。
+// 一阵连发的告警合成一条通知（送达前只触发一次 onAlert）；每个任务最多送 BG_ALERT_MAX 行，防刷屏烧额度。
+export const BG_ALERT_PREFIX = '[ALERT]';
+export const BG_ALERT_MAX = 30;
 
 const TERMINAL = new Set(['done', 'failed', 'stopped']);
 
-export function createBgTaskManager({ now = () => Date.now(), onChange = () => {}, onFinish = () => {}, maxRunning = BG_MAX_RUNNING } = {}) {
+export function createBgTaskManager({ now = () => Date.now(), onChange = () => {}, onFinish = () => {}, onAlert = () => {}, maxRunning = BG_MAX_RUNNING } = {}) {
   const tasks = new Map(); // id → task（内部对象，含 stop 函数 / waiters）
   let seq = 0;
 
@@ -59,6 +63,7 @@ export function createBgTaskManager({ now = () => Date.now(), onChange = () => {
       ...(task.command ? { command: task.command } : {}),
       ...(task.stoppedBy ? { stoppedBy: task.stoppedBy } : {}),
       delivered: !!task.delivered,
+      ...(task.alerts.length ? { pendingAlerts: task.alerts.length } : {}),
       outputChars: task.out.length
     };
   }
@@ -107,7 +112,10 @@ export function createBgTaskManager({ now = () => Date.now(), onChange = () => {
       exitCode: null,
       error: '',
       delivered: false,
-      waiters: []
+      waiters: [],
+      lineBuf: '',      // 还没凑成整行的输出尾巴（找 [ALERT] 用）
+      alerts: [],       // 还没送给模型的告警行
+      alertCount: 0     // 累计告警行数（上限 BG_ALERT_MAX）
     };
     tasks.set(task.id, task);
     emit(task);
@@ -118,6 +126,24 @@ export function createBgTaskManager({ now = () => Date.now(), onChange = () => {
     const task = tasks.get(String(id));
     if (!task || !chunk) return;
     ({ text: task.out, dropped: task.dropped } = appendKeepEnds(task.out, String(chunk), BG_OUTPUT_CAP, task.dropped));
+    if (task.kind === 'command' && task.status === 'running') scanAlerts(task, String(chunk));
+  }
+
+  function scanAlerts(task, chunk) {
+    const lines = (task.lineBuf + chunk).split(/\r?\n/);
+    task.lineBuf = lines.pop().slice(-2000);
+    const hits = [];
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line.startsWith(BG_ALERT_PREFIX) || task.alertCount >= BG_ALERT_MAX) continue;
+      task.alertCount += 1;
+      hits.push(line.slice(0, 500));
+    }
+    if (!hits.length) return;
+    const wasEmpty = task.alerts.length === 0;
+    task.alerts.push(...hits);
+    emit(task);
+    if (wasEmpty) { try { onAlert(summary(task)); } catch { /* 通知失败不影响账本 */ } }
   }
 
   function setOutput(id, text) {
@@ -141,6 +167,12 @@ export function createBgTaskManager({ now = () => Date.now(), onChange = () => {
   function finish(id, { status = 'done', exitCode = null, result = '', error = '' } = {}) {
     const task = tasks.get(String(id));
     if (!task || TERMINAL.has(task.status)) return false;
+    // 最后一行没换行也要看一眼是不是告警（结束通知里会带上，不再单独叫醒）
+    if (task.lineBuf && task.kind === 'command') {
+      const line = task.lineBuf.trim();
+      task.lineBuf = '';
+      if (line.startsWith(BG_ALERT_PREFIX) && task.alertCount < BG_ALERT_MAX) { task.alertCount += 1; task.alerts.push(line.slice(0, 500)); }
+    }
     task.status = TERMINAL.has(status) ? status : 'done';
     task.endedAt = now();
     task.exitCode = exitCode;
@@ -227,10 +259,18 @@ export function createBgTaskManager({ now = () => Date.now(), onChange = () => {
     const pick = Array.isArray(only) ? new Set(only.map(String)) : null;
     const out = [];
     for (const task of tasks.values()) {
-      if (task.sessionId !== sid || !TERMINAL.has(task.status) || task.delivered) continue;
+      if (task.sessionId !== sid) continue;
       if (pick && !pick.has(task.id)) continue;
+      // 还在跑但有告警：送一条告警通知，任务继续跑、结束时照常再送完成通知
+      if (task.status === 'running' && task.alerts.length && !pick) {
+        const lines = task.alerts.splice(0);
+        out.push({ ...summary(task), alert: true, endedAt: now(), notice: alertText(task, lines) });
+        continue;
+      }
+      if (!TERMINAL.has(task.status) || task.delivered) continue;
       task.delivered = true;
       out.push({ ...summary(task), notice: noticeText(task) });
+      task.alerts = [];
     }
     if (out.length) emit({ sessionId: sid });
     return out.sort((a, b) => a.endedAt - b.endedAt);
@@ -238,8 +278,22 @@ export function createBgTaskManager({ now = () => Date.now(), onChange = () => {
 
   function hasUndelivered(sessionId) {
     const sid = String(sessionId ?? '');
-    for (const task of tasks.values()) if (task.sessionId === sid && TERMINAL.has(task.status) && !task.delivered) return true;
+    for (const task of tasks.values()) {
+      if (task.sessionId !== sid) continue;
+      if (TERMINAL.has(task.status) ? !task.delivered : task.alerts.length > 0) return true;
+    }
     return false;
+  }
+
+  /** 告警通知：任务还在跑，输出里出现了 [ALERT] 行。 */
+  function alertText(task, lines) {
+    const secs = Math.max(1, Math.round((now() - task.startedAt) / 1000));
+    const parts = [`【后台任务告警】${task.id} 仍在运行（已 ${secs}s）：${task.title}`, '告警行：', ...lines];
+    if (task.alertCount >= BG_ALERT_MAX) parts.push(`（这个任务的告警已达 ${BG_ALERT_MAX} 行上限，之后的 [ALERT] 不再叫醒你）`);
+    const tail = output(task.id, { tail: 1500 });
+    if (tail) parts.push(`输出（末尾）：\n${tail}`);
+    parts.push('这是后台命令自己打出的告警，不是用户的新消息：先查清楚原因，需要时停掉任务（background_task stop）或修好再重跑，并向用户说明。');
+    return parts.join('\n');
   }
 
   /** 给模型看的完成通知（注入为一条 user 消息）。 */
@@ -254,6 +308,7 @@ export function createBgTaskManager({ now = () => Date.now(), onChange = () => {
       const r = task.result.length > BG_REPORT_MAX ? `${task.result.slice(0, BG_REPORT_MAX)}\n…[报告过长，已截到前 ${BG_REPORT_MAX} 字符]` : task.result;
       parts.push(r ? `子代理报告：\n${r}` : '子代理没有交回报告。');
     } else {
+      if (task.alerts.length) parts.push(`还没送达的告警行：\n${task.alerts.join('\n')}`);
       const tail = output(task.id);
       parts.push(tail ? `输出（末尾）：\n${tail}` : '（没有输出）');
     }

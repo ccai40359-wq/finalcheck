@@ -11,7 +11,7 @@ const src = (p) => readFileSync(new URL(`../desktop/src/${p}`, import.meta.url),
 
 test('dev 提示词：先判断问还是做、回答长短、重活先问、卡住止损', async () => {
   const dev = (await getSystemPromptParts('dev')).base;
-  assert.match(dev, /先判断这条消息要的是什么/);
+  assert.match(dev, /# 先判断用户要什么/);
   assert.match(dev, /做计划就给步骤清单/);
   assert.match(dev, /本会话后面一直有效/);
   assert.match(dev, /回答的长短跟着问题走/);
@@ -20,7 +20,7 @@ test('dev 提示词：先判断问还是做、回答长短、重活先问、卡�
   assert.match(dev, /浏览别人的网站/);
   assert.ok(!dev.includes('发现必须带证据说话'), '纯知识问答不再强制「证据」小节');
   // 意图判断排在「直接动手做」类规则前面
-  assert.ok(dev.indexOf('先判断这条消息要的是什么') < dev.indexOf('单命令短路'));
+  assert.ok(dev.indexOf('# 先判断用户要什么') < dev.indexOf('一条 run_command 就能完成的事'));
 });
 
 test('运行环境：只到天、带星期和 shell', () => {
