@@ -15,7 +15,7 @@ test('headless processes leave the window and audio alone', () => {
   assert.equal(calls, 0);
 });
 
-test('Windows main windows share a stable taskbar identity separate from the installed shortcut', {
+test('Windows gives each main window a fresh taskbar identity and keeps it for that window', {
   skip: process.platform !== 'win32'
 }, (t) => {
   Object.defineProperty(process.versions, 'electron', { value: 'test', configurable: true });

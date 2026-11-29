@@ -197,12 +197,16 @@ test('全链路：命令转后台 → 模型结束本轮 → 完成通知界面 
 
     // 后台子代理：主回合立刻结束（子代理 800ms 后才交报告）
     const settledAt = Date.now() + 8000;
-    while (!(await sim.loadSession(s)).messages.some((message) => message.role === 'assistant' && message.content === '已查看后台结果。') && Date.now() < settledAt) {
+    while (Date.now() < settledAt) {
+      const history = (await sim.loadSession(s)).messages;
+      const active = await sim.invoke('finalcheck:agent-run-state', s);
+      if (!active && history.some((message) => message.role === 'assistant' && message.content === '已查看后台结果。')) break;
       await new Promise((r) => setTimeout(r, 50));
     }
     const autoHistory = (await sim.loadSession(s)).messages;
     assert.ok(autoHistory.some((message) => message.role === 'assistant' && message.content === '已查看后台结果。'));
     assert.ok(autoHistory.some((message) => message.role === 'user' && message.source === 'background-task'));
+    assert.equal(await sim.invoke('finalcheck:agent-run-state', s), null);
     const r2 = await sim.send(s, '后台调研一下 foo');
     assert.match(r2.answer, /后台子代理/);
     releaseResearch();
