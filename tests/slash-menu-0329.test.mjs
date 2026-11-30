@@ -162,10 +162,11 @@ test('buildSlashItems: 排序与切片解耦（85 条时自带技能不会掉出
     { id: 'computer-use', name: 'computer-use', cn: '操控电脑', description: 'd', scope: 'user', origin: 'own' }];
   const common = Array.from({ length: 43 }, (_, i) => ({ id: `ext${i}`, name: `ext${i}`, cn: 'e', description: 'd', scope: 'user', origin: 'common' }));
   const items = buildSlashItems({ commands: COMMANDS, skills: [...builtin, ...own, ...common], lang: 'zh' });
-  assert.equal(items.length, 88);
+  // 不写死总数：命令条数会随版本增加（0.35.2 加了 /long），用表达式算出来
+  assert.equal(items.length, COMMANDS.length + 40 + 2 + 43);
   const idx = items.findIndex((i) => i.name === 'browser-use');
   assert.ok(idx > 0, 'browser-use 必须在列表里');
-  assert.ok(idx <= 50, `browser-use 原第 45 位（3 命令 + 40 方法论 + 2 自带），现在第 ${idx + 1} 位——排序须先于切片`);
+  assert.ok(idx <= 50, `browser-use 原第 ${COMMANDS.length + 42} 位（${COMMANDS.length} 命令 + 40 方法论 + 2 自带），现在第 ${idx + 1} 位——排序须先于切片`);
   assert.equal(items[items.length - 1].group, 'external', '外部技能永远在最后');
 });
 
@@ -219,5 +220,32 @@ test('skills:list IPC 透传分组字段（不分就无法显示分节标题）'
   } finally {
     delete process.env.FINALCHECK_COMMON_SKILLS_DIR;
     clearSkillsCache();
+  }
+});
+
+/* ---------------- 0.35.2：/long 必须在斜杠菜单里 ----------------
+ * 为什么：/long 是 0.35.2 的主打功能（长任务后台跑），但它只在 App.jsx 里靠行内正则识别，
+ * 没进 COMMANDS，于是打 `/` 根本看不到它 —— 功能存在但用户不知道能用，等于没有。
+ * 这条锁住「菜单里能查到 long，且带中文/英文说明」。 */
+test('slash 菜单：/long 命令可见且有中英说明', () => {
+  const list = buildSlashItems({ commands: COMMANDS, skills: [], lang: 'zh', query: '' });
+  const long = list.find((x) => x.name === 'long');
+  assert.ok(long, '/long 必须出现在斜杠菜单里');
+  assert.equal(long.type, 'command');
+  assert.ok(hasCJK(long.cn), '/long 要有可读的中文标签');
+  assert.match(String(long.description || ''), /list|cancel|resume/, '说明要提到子命令，用户才知道怎么查/取消');
+  // 英文界面：命令 label 渲染时走 t(cn)，所以查 t() 的结果而不是 description 原文
+  // （description 故意保留中文原文，见 buildSlashItems 的注释）
+  const before = getLanguage();
+  try {
+    setLanguage('en');
+    assert.ok(!hasCJK(t(long.cn)), `英文界面的 /long 标签不能漏中文（实际：${t(long.cn)}）`);
+    assert.ok(!hasCJK(long.descriptionEn), `/long 的 descriptionEn 不能含中文（实际：${long.descriptionEn}）`);
+  } finally {
+    setLanguage(before);
+  }
+  // 原有三条不能被挤掉
+  for (const id of ['compact', 'wake', 'workflow']) {
+    assert.ok(list.some((x) => x.name === id), `原有命令 ${id} 不能丢`);
   }
 });

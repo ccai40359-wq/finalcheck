@@ -363,6 +363,15 @@ export const COMMANDS = [
     type: 'command', id: 'workflow', name: 'workflow', cn: '多 agent 工作流',
     description: '你自己写步骤，引擎按依赖并行调度多个子代理',
     descriptionEn: 'You write the steps; the engine schedules sub-agents in parallel by dependency'
+  },
+  {
+    // 0.35.2：/long 之前只能靠 App.jsx 里的行内正则识别，斜杠菜单看不到它，
+    // 等于「功能存在但用户不知道能用」。加进 COMMANDS 才有发现性。
+    // 注意：说明里不要写出「取消、/long resume」这种紧跟在 …t( 之后的形状 ——
+    // i18n 闸门用 /t\(\s*(['"])…/ 扫源码，跨行会把后面的中文串误当成 t() 的 key。
+    type: 'command', id: 'long', name: 'long', cn: '长任务后台跑',
+    description: '把长任务交给后台跑；输入 list 看进度、cancel 按编号取消、resume 核对后继续',
+    descriptionEn: 'Run a long task in the background; list to inspect, cancel by id, resume after reviewing'
   }
 ];
 

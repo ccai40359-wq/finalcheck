@@ -168,6 +168,7 @@ export const EN_APP = {
   '压缩上下文': 'Compact context',
   '定时唤醒': 'Scheduled wake-up',
   '多 agent 工作流': 'Multi-agent workflow',
+  '长任务后台跑': 'Long task in background',
   '方法论': 'Methodology',
   '自带技能': 'Built-in skills',
   '项目技能': 'Project skills',

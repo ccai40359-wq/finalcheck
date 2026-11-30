@@ -6,17 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
-## [0.35.2-codex] - 2026-11-29
+## [0.35.2] - 2026-11-30
+
+This release makes scheduled work actually dependable: long tasks run in the background, survive a restart, and re-deliver instead of silently vanishing.
 
 ### Added
 
-- Use `/long` to queue a long task, check its status, cancel it, or review and resume it after an interruption.
+- **`/long` hands a long task to the background**: `/long <goal>` to queue it, `/long list` for progress, `/long cancel <id>` to stop it, `/long resume <id>` to review completed steps and continue. Tasks are written to disk, so they are still there after a restart, and an interrupted one is marked for review instead of reported as finished.
+- **`/long` now appears in the slash menu**: previously it was only recognised by an inline pattern in the composer, so typing `/` never showed it.
 
 ### Fixed
 
-- Scheduled work runs from a background queue and can survive the window being reloaded.
-- The assistant uses the full message and conversation to interpret permission to act, and can answer quick questions directly.
-- Completed answers in chat and task sessions show a lower-right yellow taskbar dot and play a bubble pop.
+- **A scheduled wake-up is no longer lost when the window is not listening**: delivery used to advance the timer before notifying, so if the window was busy or minimised the occurrence was gone for good; the timer now advances only after delivery succeeds, and a failed attempt is retried on the next cycle.
+- **Long tasks cannot touch things when nobody is watching**: unattended turns always behave as "ask every time", reusing no earlier approval and ignoring full-access mode, so a real prompt is required; pressing stop rejects immediately instead of leaving it hanging.
+- **Every finished answer raises the yellow taskbar dot and a bubble pop**, including background task completion and `[ALERT]` lines; a pending question is never overwritten with "done".
+- **Normal multi-step work is no longer misread as idling**: when several turns in a row use a single tool, any successful write, command or sub-agent counts as progress, so the "just take the next action" nudge stops firing during an ordinary read sequence.
+
 
 ## [0.35.1] - 2026-11-29
 

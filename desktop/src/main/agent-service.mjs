@@ -2594,20 +2594,43 @@ export async function runAgentTurn({ config, messages, confirmedHosts = [], onTo
         onEvent?.({ kind: 'activity', label: t('检测到死磕同一个错误，已提示换思路…') });
       }
     }
-    // ---- 轻闸①（0.29.7 反过度思考）：连续多轮每次只调 1 个工具且没有 computer_* 成功 → 提醒直接行动 ----
+    // ---- 轻闸①（0.29.7 反过度思考）：连续多轮每次只调 1 个工具且**没有任何进展** → 提醒直接行动 ----
     // 真机实证：长回合里大量「回复只带 1 个工具调用」（宣传片任务 529 步中 353 步如此）。不判停、
-    // 不判错，一回合最多提醒一次；下一轮 ≥2 个调用或有 computer_* 成功就清零。
+    // 不判错，一回合最多提醒一次；下一轮 ≥2 个调用或有进展就清零。
+    //
+    // 0.35.2 修正：原来只看「1 个调用 + 没有 computer_* 成功」，把**正常的单工具推进序列**
+    // （glob_files → list_dir → read_file → edit_file）也判成「在空转」。实测 0.35.2 真模型
+    // 场景第 8 轮就误报了：AI 正在按顺序改文件，却收到「直接给下一步动作」。
+    // 判据改为「这一轮有没有产生实质进展」：写入成功 / 命令成功 / 文件变更 / 桌面操作成功，
+    // 任一成立就说明它在推进，清零；只有连续多轮单调用且全部无进展（纯读、纯失败）才提醒。
     {
-      const hadComputerSuccess = toolResults.some((r) =>
-        /^computer_/.test(String(r?.trace?.tool || '')) && r?.trace?.result && typeof r.trace.result === 'object' && r.trace.result.ok !== false);
-      if (toolCalls.length === 1 && !hadComputerSuccess) singleToolStreak += 1;
+      const traceOf = (r) => (r && typeof r === 'object' ? (r.trace || {}) : {});
+      const okResult = (v) => v && typeof v === 'object' && v.ok !== false && !v.error;
+      const hadProgress = toolResults.some((r) => {
+        const tr = traceOf(r);
+        const name = String(tr.tool || tr.name || '');
+        const result = tr.result;
+        if (!okResult(result)) return false;
+        // 桌面操作成功（原有判据）
+        if (/^computer_/.test(name)) return true;
+        // 写盘类：真的改了文件才算进展
+        if (name === 'edit_file' || name === 'write_file' || name === 'repair_rollback') {
+          return typeof result !== 'object' ? true : (result.created === true || result.added != null || result.removed != null || result.path != null);
+        }
+        // 命令执行成功（exit 0 / ok:true）
+        if (name === 'run_command') return true;
+        // 会真的改变外部状态的工具
+        if (name === 'spawn_agent' || name === 'run_workflow' || name === 'present_artifact' || name === 'todo_write') return true;
+        return false;
+      });
+      if (toolCalls.length === 1 && !hadProgress) singleToolStreak += 1;
       else singleToolStreak = 0;
       if (singleToolStreak >= SINGLE_TOOL_STREAK_NUDGE && !singleToolNudged) {
         singleToolNudged = true;
         singleToolStreak = 0;
-        const nudge = `你已经连续 ${SINGLE_TOOL_STREAK_NUDGE} 轮每次只调用一个工具，且没有桌面操作成功。直接给下一步动作，不要只思考：互不依赖的调用合并到同一次回复里一起发（读/查/命令会并发执行），或直接报告已有结论。`;
+        const nudge = `你已经连续 ${SINGLE_TOOL_STREAK_NUDGE} 轮每次只调用一个工具，且没有产生实际进展（没有写入、没有成功的命令）。直接给下一步动作，不要只思考：互不依赖的调用合并到同一次回复里一起发（读/查/命令会并发执行），或直接报告已有结论。`;
         convo.push({ role: 'user', content: `[系统] ${nudge}` });
-        onEvent?.({ kind: 'warning', internal: true, message: t('连续 {n} 轮单工具调用且无桌面操作成功，已提醒直接行动', { n: SINGLE_TOOL_STREAK_NUDGE }) });
+        onEvent?.({ kind: 'warning', internal: true, message: t('连续 {n} 轮单工具调用且没有实际进展，已提醒直接行动', { n: SINGLE_TOOL_STREAK_NUDGE }) });
       }
     }
     // ---- 轻闸②（0.29.7）：run_command/computer_action 同一错误签名累计失败 ≥3 次 → 提醒换路径 ----
