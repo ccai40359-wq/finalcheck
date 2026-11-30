@@ -1,8 +1,8 @@
 {
   "name": "finalcheck-desktop",
   "productName": "FinalCheck",
-  "version": "0.35.2-codex",
-  "author": "Sean (https://github.com/ccai40359-wq)",
+  "version": "0.35.2",
+  "author": "Sean (https://github.com/seaninai)",
   "description": "FinalCheck 终检台桌面端：全方位代码体检 + 渗透/压测 + AI Agent",
   "private": true,
   "type": "module",
@@ -30,7 +30,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "ccai40359-wq",
+        "owner": "seaninai",
         "repo": "finalcheck"
       }
     ],

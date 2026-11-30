@@ -216,7 +216,7 @@ def diagram(lang: str) -> str:
         o.append(t(x + 22, 581, tags, size=10.5, fill=FAINT, family=MONO))
 
     o.append(t(60, 632, d['foot'], size=11, fill=FAINT))
-    o.append(t(W - 60, 632, 'github.com/ccai40359-wq/finalcheck', size=11, fill=FAINT, anchor='end'))
+    o.append(t(W - 60, 632, 'github.com/seaninai/finalcheck', size=11, fill=FAINT, anchor='end'))
     o.append('</svg>\n')
     return '\n'.join(o)
 
@@ -280,7 +280,7 @@ def social() -> str:
     o.append(t(96 + 372, 340, '终检', size=44, fill=AMBER_SOFT))
     o.append(t(98, 392, 'Pre-flight check for AI-written code.', size=24, fill=INK2))
     o.append(t(98, 428, '11 dimensions · file:line evidence · one verdict', size=18, fill=MUTE))
-    o.append(t(98, 560, 'github.com/ccai40359-wq/finalcheck', size=16, fill=FAINT, family=MONO))
+    o.append(t(98, 560, 'github.com/seaninai/finalcheck', size=16, fill=FAINT, family=MONO))
     card, _ = report_card(800, 136, 380, 's')
     o.append(card)
     o.append('</svg>\n')

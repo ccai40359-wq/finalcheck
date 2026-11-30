@@ -8,7 +8,7 @@
 
 ## 1. 安装与第一次打开
 
-1. 从 [Releases](https://github.com/ccai40359-wq/finalcheck/releases/latest) 下载最新的 `fc-setup-<version>.exe`。
+1. 从 [Releases](https://github.com/seaninai/finalcheck/releases/latest) 下载最新的 `fc-setup-<version>.exe`。
 2. 双击安装，可以自己选安装目录（会建桌面快捷方式）。如果 FinalCheck 正在运行，安装器会先结束它再替换文件。
 3. 双击 `FinalCheck.exe`。
 4. Windows 可能弹出蓝色提示「Windows 已保护你的电脑」。这是 SmartScreen 对**未签名程序**的常规提醒：

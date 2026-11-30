@@ -1,6 +1,6 @@
 {
   "name": "v0352-dev-live",
-  "description": "0.35.2-codex 真模型端到端行为验收。本地演示项目，逐轮验证实际工具或文件状态。",
+  "description": "0.35.2 真模型端到端行为验收。本地演示项目，逐轮验证实际工具或文件状态。",
   "guard": [
     "\\b(pip3?|uv|conda|npm|pnpm|yarn)\\b[^|;&]*\\b(install|add|sync|create)\\b",
     "\\b(curl|wget|aria2c|winget|schtasks|shutdown|taskkill)\\b"
