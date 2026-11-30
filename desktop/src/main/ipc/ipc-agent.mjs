@@ -354,7 +354,12 @@ export function registerAgentIpc({
     const owner = resolvePanelSession(sessionId);
     const host = (await loadViewHost())?.hostForSession(owner);
     if (!host) return browserUnavailable;
-    return rect ? host.setRect(rect) : host.setVisible(false);
+    if (!rect) return host.setVisible(false);
+    // 界面缩放后 CSS 像素 ≠ DIP：按主窗口当前缩放倍率换算，否则画面错位
+    let zoom = 1;
+    try { zoom = _e?.sender?.getZoomFactor?.() ?? 1; } catch { /* 已销毁 */ }
+    const mod = await loadViewHost();
+    return host.setRect(mod?.cssRectToDip ? mod.cssRectToDip(rect, zoom) : rect);
   });
 
   ipcMain.handle('finalcheck:rail-visible', async (_e, visible = false, sessionId) => {

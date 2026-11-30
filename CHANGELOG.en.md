@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.3] - 2026-11-30
+
+### Fixed
+
+- **The side-panel browser stays in place after zooming the UI**: after Ctrl + zoomed the interface, the embedded browser was drawn smaller and shifted up-left over the chat; it is now positioned using the current zoom factor and fits the panel at any zoom level. Workaround on older versions: Ctrl + 0 to reset the zoom.
+
+
 ## [0.35.2] - 2026-11-30
 
 This release makes scheduled work actually dependable: long tasks run in the background, survive a restart, and re-deliver instead of silently vanishing.

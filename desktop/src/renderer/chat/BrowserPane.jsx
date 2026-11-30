@@ -53,7 +53,8 @@ export function BrowserPane({ y, sessionId, visible, onPageTitle }) {
           return;
         }
         const rect = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
-        const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+        // 带上 devicePixelRatio：界面缩放变了、CSS 矩形碰巧没变时也要重报（主进程按新倍率换算）
+        const key = `${rect.x},${rect.y},${rect.width},${rect.height}@${window.devicePixelRatio}`;
         if (key === previous) return;
         previous = key;
         void y.railRect(rect, sessionId);

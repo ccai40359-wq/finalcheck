@@ -68,6 +68,9 @@ export function disposeHost() {
   for (const host of previous.values()) host.dispose();
 }
 
+// 0.35.3：界面缩放下 CSS 像素 → DIP（纯函数放独立模块，测试不必加载 electron）
+export { cssRectToDip } from './rail-rect.mjs';
+
 const NO_HOST = { ok: false, error: '宿主未就绪' };
 const defaultSetRect = (rect) => hostForSession(null)?.setRect(rect) || NO_HOST;
 const defaultSetVisible = (visible) => hostForSession(null)?.setVisible(visible) || NO_HOST;
