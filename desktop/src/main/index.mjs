@@ -9,6 +9,8 @@ import { setSnapshotRenderer } from './capture.mjs';
 // Chromium 随即停掉 requestAnimationFrame、把定时器节流到 ~1s，用户切回来就觉得“卡”。
 // 这里关掉遮挡检测与首帧可见性分发，窗口在后台也保持正常帧率（代价是后台也会画，可接受）。
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,WidgetInitVisibilityDispatch');
+// 0.35.4：内置浏览器的 HTTP 缓存设上限（以前不设，用户机器上一个月涨到 380MB）。Chromium 会按 LRU 自动淘汰。
+app.commandLine.appendSwitch('disk-cache-size', String(200 * 1024 * 1024));
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readdir, mkdir, stat, copyFile, unlink, writeFile } from 'node:fs/promises';
@@ -550,6 +552,13 @@ app.whenReady().then(async () => {
   } catch (e) { try { console.warn('[zoom] 快捷键装不上：' + (e?.message || e)); } catch { /* 忽略 */ } }
 
   createWindow();
+  // 0.35.4：启动 1 分钟后在后台清掉 30 天前的长输出存档 / 截图 / 后台日志 / 改前快照（不阻塞启动）
+  setTimeout(() => {
+    import(engineUrl('desktop/src/main/data-retention.mjs'))
+      .then((m) => m.pruneOldFiles())
+      .then((r) => { if (r.files) writeLog(`[retention] 清理 ${r.files} 个旧文件，${Math.round(r.bytes / 1048576)}MB`); })
+      .catch((e) => writeLog('[retention] 失败：' + (e?.message || e)));
+  }, 60_000).unref?.();
   // 手机访问：设置里开着（或测试用 FINALCHECK_MOBILE_PORT）就起服务；失败只记在设置页，不影响桌面端
   void mobileAccess.apply().then(() => {
     if (process.argv.includes('--mobile-pair-code')) mobileAccess.writePairCodeFile();

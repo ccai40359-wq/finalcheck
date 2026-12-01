@@ -6,6 +6,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.4] - 2026-12-01
+
+This release makes FC lighter: about 120MB less on disk after install, and it no longer keeps growing with use.
+
+### Fixed
+
+- **URLs are no longer treated as "cross-project folders"**: a message containing a URL such as `http://127.0.0.1:8080/` triggered "Cross-project access to 1 folder: p:\127.0.0.1:8080", misreading the URL as a path on drive P; only real drive paths are recognised now, and full-width punctuation right after a path is no longer counted as part of it.
+
+### Improved
+
+- **The installer ships only what the app needs at runtime**: development tools such as TypeScript and ESLint (over 100MB) were being installed on your machine; now only the packages the engine actually uses are included, and the bundled Git documentation (24MB) is no longer packaged.
+- **Old files are cleaned up automatically**: long-output archives, tool screenshots, background-task logs and pre-edit snapshots used to pile up forever; one minute after startup, files older than 30 days are removed in the background, without slowing startup or touching chats and settings.
+- **The built-in browser cache has a cap**: it used to grow without limit, reaching hundreds of MB in a month; it now evicts the oldest entries once it passes 200MB.
+
+
 ## [0.35.3] - 2026-11-30
 
 ### Fixed

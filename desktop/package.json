@@ -1,7 +1,7 @@
 {
   "name": "finalcheck-desktop",
   "productName": "FinalCheck",
-  "version": "0.35.3",
+  "version": "0.35.4",
   "author": "Sean (https://github.com/seaninai)",
   "description": "FinalCheck 终检台桌面端：全方位代码体检 + 渗透/压测 + AI Agent",
   "private": true,
@@ -10,8 +10,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "dist": "electron-vite build && electron-builder --win nsis --publish never",
-    "dist:dir": "electron-vite build && electron-builder --win dir",
+    "dist": "electron-vite build && node scripts/stage-runtime-modules.mjs && electron-builder --win nsis --publish never",
+    "dist:dir": "electron-vite build && node scripts/stage-runtime-modules.mjs && electron-builder --win dir",
     "preview": "electron-vite preview",
     "setup:sqlite": "node scripts/ensure-sqlite-binding.mjs",
     "postinstall": "node scripts/ensure-sqlite-binding.mjs",
@@ -50,7 +50,8 @@
           "**/*",
           "!**/tmp/**",
           "!**/.mimosa/**",
-          "!unins*"
+          "!unins*",
+          "!mingw64/share/doc/**"
         ]
       },
       {
@@ -114,7 +115,7 @@
         ]
       },
       {
-        "from": "../node_modules",
+        "from": ".runtime-modules",
         "to": "node_modules",
         "filter": [
           "**/*",

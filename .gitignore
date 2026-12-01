@@ -60,3 +60,5 @@ desktop/snapshots/
 
 projects/
 home/
+# 0.35.4：打包前由 desktop/scripts/stage-runtime-modules.mjs 生成（运行时依赖闭包）
+desktop/.runtime-modules/
