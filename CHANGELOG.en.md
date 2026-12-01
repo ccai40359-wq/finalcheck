@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.5] - 2026-12-01
+
+### Fixed
+
+- Completed tasks show a smaller yellow dot at the top right of the existing Windows taskbar icon, which clears on any click inside the FinalCheck window.
+
+### Improved
+
+- Model Vision (image input) is enabled by default and respects existing opt-outs.
+
+
 ## [0.35.4] - 2026-12-01
 
 This release makes FC lighter: about 120MB less on disk after install, and it no longer keeps growing with use.
