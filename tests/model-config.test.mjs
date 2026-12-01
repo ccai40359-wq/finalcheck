@@ -23,7 +23,7 @@ test('model-config: 字符串条目在 provider 缺字段时窗口/输出为 und
   const m = normalizeModelEntry('m', {});
   assert.equal(m.contextWindow, undefined);
   assert.equal(m.maxOutputTokens, undefined);
-  assert.equal(m.vision, false);
+  assert.equal(m.vision, true);
   assert.equal(m.legacy, true);
 });
 
@@ -34,6 +34,18 @@ test('model-config: 对象条目自带字段优先于 provider', () => {
   assert.equal(m.maxOutputTokens, 64000);
   assert.equal(m.vision, false); // 显式 false 覆盖 provider true
   assert.equal(m.legacy, false);
+});
+
+test('model-config: Vision follows model, provider, then default on', () => {
+  const models = ['legacy', { id: 'default' }, { id: 'off', vision: false }, { id: 'on', vision: true }];
+  for (const [vision, expected] of [
+    [undefined, [true, true, false, true]],
+    [true, [true, true, false, true]],
+    [false, [false, false, false, true]]
+  ]) {
+    const savedProvider = JSON.parse(JSON.stringify({ models, vision }));
+    assert.deepEqual(['legacy', 'default', 'off', 'on'].map((id) => resolveModel(savedProvider, id).vision), expected);
+  }
 });
 
 test('model-config: 对象缺字段回落 provider；非法值视为缺字段', () => {

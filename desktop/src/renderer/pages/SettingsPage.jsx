@@ -2,6 +2,7 @@
 // 配置 schema v2：{ providers: [{ id, name, baseUrl, apiFormat, apiKey, models, enabled }], activeProviderId }
 // models 兼容 string[] 与混合对象数组：{ id, contextWindow?, maxOutputTokens?, vision? }
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { effectiveVision } from '../../main/model-config.mjs';
 import { api, Card, ErrorNote } from '../lib/ui.jsx';
 import McpSettings from '../components/McpSettings.jsx';
 import PermissionRules from '../components/PermissionRules.jsx';
@@ -70,7 +71,8 @@ export function modelEntryView(entry, provider) {
   const p = provider && typeof provider === 'object' ? provider : {};
   const providerWindow = asPositiveInt(p.contextWindow);
   const providerMaxOut = asPositiveInt(p.maxOutputTokens);
-  const providerVision = p.vision === true;
+  const vision = effectiveVision(entry, p);
+  const providerVisionSource = typeof p.vision === 'boolean' ? 'provider' : 'default';
   if (typeof entry === 'string') {
     return {
       id: entry.trim(),
@@ -78,8 +80,8 @@ export function modelEntryView(entry, provider) {
       windowSource: providerWindow != null ? 'provider' : 'default',
       maxOutputTokens: providerMaxOut ?? null,
       maxOutputTokensSource: providerMaxOut != null ? 'provider' : 'default',
-      vision: providerVision,
-      visionSource: providerVision ? 'provider' : 'default',
+      vision,
+      visionSource: providerVisionSource,
       ownContextWindow: null,
       ownMaxOutputTokens: null,
       ownVision: null,
@@ -96,8 +98,8 @@ export function modelEntryView(entry, provider) {
     windowSource: ownWindow != null ? 'model' : (providerWindow != null ? 'provider' : 'default'),
     maxOutputTokens: ownMaxOut ?? providerMaxOut ?? null,
     maxOutputTokensSource: ownMaxOut != null ? 'model' : (providerMaxOut != null ? 'provider' : 'default'),
-    vision: ownVision ?? providerVision,
-    visionSource: ownVision != null ? 'model' : (providerVision ? 'provider' : 'default'),
+    vision,
+    visionSource: ownVision != null ? 'model' : providerVisionSource,
     ownContextWindow: ownWindow,
     ownMaxOutputTokens: ownMaxOut,
     ownVision,
@@ -158,14 +160,13 @@ export function validateModelForm({ id, contextWindow, maxOutputTokens, otherIds
 }
 
 // 保存形状：{ id, contextWindow?, maxOutputTokens?, vision? }；空/非法字段不写，保持继承供应商
-export function buildModelObject({ id, contextWindow, maxOutputTokens, vision, forceVisionFalse }) {
+export function buildModelObject({ id, contextWindow, maxOutputTokens, vision }) {
   const out = { id: String(id || '').trim() };
   const cw = asPositiveInt(contextWindow);
   if (cw != null) out.contextWindow = cw;
   const mo = asPositiveInt(maxOutputTokens);
   if (mo != null) out.maxOutputTokens = mo;
-  if (vision === true) out.vision = true;
-  else if (forceVisionFalse) out.vision = false;
+  if (typeof vision === 'boolean') out.vision = vision;
   return out;
 }
 
@@ -441,7 +442,6 @@ export default function SettingsPage({ onBack, initialSection = 'models', runnin
         };
         const maxOut = asPositiveInt(p.maxOutputTokens);
         if (maxOut != null) entry.maxOutputTokens = maxOut;
-        if (p.vision === true) entry.vision = true;
         return entry;
       });
       const mode = SANDBOX_MODES.some((m) => m.value === sandboxMode) ? sandboxMode : 'workspace';
@@ -1264,7 +1264,7 @@ function ModelEditorDialog({ provider, isNew, initialEntry, otherIds, onSave, on
   const initialId = isNew ? '' : view.id;
   const initialOwnWindow = isNew ? null : view.ownContextWindow;
   const initialOwnMaxOut = isNew ? null : view.ownMaxOutputTokens;
-  const providerVision = provider?.vision === true;
+  const providerVision = effectiveVision(null, provider);
 
   const [id, setId] = useState(initialId);
   const [smart, setSmart] = useState(true);
@@ -1274,7 +1274,8 @@ function ModelEditorDialog({ provider, isNew, initialEntry, otherIds, onSave, on
     return auto != null ? String(auto) : '';
   });
   const [maxOutputTokens, setMaxOutputTokens] = useState(initialOwnMaxOut != null ? String(initialOwnMaxOut) : '');
-  const [vision, setVision] = useState(isNew ? providerVision : view.vision);
+  const [visionOverride, setVisionOverride] = useState(isNew ? null : view.ownVision);
+  const vision = visionOverride ?? providerVision;
   const [advanced, setAdvanced] = useState(false);
   const [errors, setErrors] = useState({});
   const detectedWindow = detectSmartWindow(id);
@@ -1351,7 +1352,7 @@ function ModelEditorDialog({ provider, isNew, initialEntry, otherIds, onSave, on
     setSmart(true);
     setContextWindow(detectSmartWindow(id) != null ? String(detectSmartWindow(id)) : '');
     setMaxOutputTokens('');
-    setVision(providerVision);
+    setVisionOverride(null);
     setAdvanced(false);
     setErrors({});
   };
@@ -1363,9 +1364,7 @@ function ModelEditorDialog({ provider, isNew, initialEntry, otherIds, onSave, on
       id: checked.id,
       contextWindow: checked.contextWindow,
       maxOutputTokens: checked.maxOutputTokens,
-      vision,
-      // 供应商默认开 Vision 时，关闭需要显式写 false，否则会继续继承 true
-      forceVisionFalse: providerVision && !vision
+      vision: visionOverride
     });
     onSave(entry);
   };
@@ -1450,7 +1449,7 @@ function ModelEditorDialog({ provider, isNew, initialEntry, otherIds, onSave, on
                     <div className="text-sm text-ink">Vision</div>
                     <div className="text-[11px] text-mute/70 mt-0.5">{t('支持图片输入（多模态）')}</div>
                   </div>
-                  <Switch checked={vision} onChange={setVision} label="Vision" />
+                  <Switch checked={vision} onChange={setVisionOverride} label="Vision" />
                 </div>
               </div>
             )}

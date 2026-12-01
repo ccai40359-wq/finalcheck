@@ -1,6 +1,7 @@
 // 输入区：审批条 / 排队卡片 / 附件与粘贴块 / 文本框 / 权限·模型·思考强度控件 / slash 菜单 / 发送键。
 // 所有状态仍在 App（这里只读 props、调回调）；组件内部仅有输入框高度等 DOM 行为，与拆分前一致。
 import React, { useEffect, useRef, useState } from 'react';
+import { effectiveVision } from '../../main/model-config.mjs';
 import { api } from '../lib/ui.jsx';
 import { t, getLanguage } from '../i18n/core.mjs';
 import {
@@ -547,7 +548,7 @@ export default function Composer({
                         <button key={m.id} onClick={() => chooseModel(activeProv.id, m.id)}
                           className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-mono transition-colors ${m.id === activeModel ? 'bg-lift/[0.06] text-ink' : 'text-ink/75 hover:bg-lift/5'}`}>
                           <span className="truncate">{m.id}</span>
-                          {(m.vision || /vision|vl\b/i.test(m.id)) ? <span className="text-[9px] px-1.5 py-0.5 rounded-full border border-edge text-mute/60 font-sans shrink-0">Vision</span> : null}
+                          {effectiveVision(m, activeProv) ? <span className="text-[9px] px-1.5 py-0.5 rounded-full border border-edge text-mute/60 font-sans shrink-0">Vision</span> : null}
                           {/* 当前项只打一个勾（2026-11-20 用户要求：不要额外一行 Current，重复信息占位） */}
                           {m.id === activeModel
                             ? <span className="ml-auto shrink-0 flex items-center gap-1.5">

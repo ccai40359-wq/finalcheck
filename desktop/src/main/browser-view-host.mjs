@@ -14,6 +14,7 @@
 //   ④ setWindowOpenHandler 能抓到 url ⑤ 摘下来 webContents 仍存活、重挂不丢状态
 //   ⑥ 窗口缩放**不会**自动跟随 → 必须由渲染层上报 rect（这就是 railRect 通道的由来）
 import { WebContentsView } from 'electron';
+import { attachAttentionInput } from './attention.mjs';
 import { appendFileSync } from 'node:fs';
 import { hardenSession } from './browser-hardening.mjs';
 import { applyEdgeIdentityToSession, applyEdgeIdentityToContents } from './browser-fingerprint.mjs';
@@ -253,6 +254,7 @@ function createBrowserHost(win, { onChange, isManaged }) {
     }
 
     const { wc } = entry;
+    attachAttentionInput(win, wc, () => entry.showing);
     host.views.set(id, entry);
     // window.open / target=_blank → 变成新标签（PoC 已验证 handler 能抓到 url）
     //

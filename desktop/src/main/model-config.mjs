@@ -12,6 +12,11 @@ const positiveInt = (v) => {
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
 };
 
+export function effectiveVision(modelEntry, provider) {
+  if (typeof modelEntry?.vision === 'boolean') return modelEntry.vision;
+  return provider?.vision !== false;
+}
+
 // 单条模型配置 → { id, contextWindow, maxOutputTokens, vision, legacy }
 // 字符串：id 取字符串本身，窗口/输出回落 provider；legacy=true
 // 对象：缺字段同样回落 provider；非法值（0/负数/非数字）视为缺字段
@@ -19,14 +24,14 @@ export function normalizeModelEntry(entry, provider) {
   const p = provider && typeof provider === 'object' ? provider : {};
   const providerWindow = positiveInt(p.contextWindow);
   const providerMaxOutput = positiveInt(p.maxOutputTokens);
-  const providerVision = p.vision === true;
+  const vision = effectiveVision(entry, p);
 
   if (typeof entry === 'string') {
     return {
       id: entry.trim(),
       contextWindow: providerWindow ?? undefined,
       maxOutputTokens: providerMaxOutput ?? undefined,
-      vision: providerVision,
+      vision,
       legacy: true
     };
   }
@@ -36,7 +41,7 @@ export function normalizeModelEntry(entry, provider) {
     id: typeof o.id === 'string' ? o.id.trim() : '',
     contextWindow: positiveInt(o.contextWindow) ?? providerWindow ?? undefined,
     maxOutputTokens: positiveInt(o.maxOutputTokens) ?? providerMaxOutput ?? undefined,
-    vision: typeof o.vision === 'boolean' ? o.vision : providerVision,
+    vision,
     legacy: false
   };
 }

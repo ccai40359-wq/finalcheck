@@ -162,9 +162,11 @@ test('0.34.1 ③: 提问与回合结束两处都接了提醒', () => {
   assert.match(src, /markTaskEnd\(outcome === 'ok'\)/, '回合收尾提醒覆盖正常结束与中断');
 });
 
-test('0.34.1 ③: 窗口获得焦点会清掉红点', () => {
+test('0.34.1 ③: 主窗口和独立浏览器视图接入各自的角标清除事件', () => {
   const idx = fs.readFileSync('desktop/src/main/index.mjs', 'utf8');
-  assert.match(idx, /win\.on\('focus'[\s\S]{0,120}clearAttention/, 'focus 要清角标');
+  const host = fs.readFileSync('desktop/src/main/browser-view-host.mjs', 'utf8');
+  assert.match(idx, /attachWindowAttention\(win\)/);
+  assert.match(host, /attachAttentionInput\(win, wc, \(\) => entry\.showing\)/);
 });
 
 test('0.34.1 ③: 提问仍使用系统提示音并抑制重复提醒', () => {

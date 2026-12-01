@@ -25,7 +25,7 @@ import { registerDiagnosticsIpc } from './ipc/ipc-diagnostics.mjs';
 import { registerUpdaterIpc } from './ipc/ipc-updater.mjs';
 import { appendLogLine, installProcessGuards, installSafeIpc } from './error-guard.mjs';
 import { installTray, attachHideOnClose, markQuitting, destroyTray, trayReady } from './tray.mjs';
-import { clearAttention, configureTaskbarWindow } from './attention.mjs';
+import { attachWindowAttention } from './attention.mjs';
 import { installZoomShortcuts, stepZoom } from './zoom.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -366,11 +366,9 @@ function createWindow() {
       backgroundThrottling: false
     }
   });
-  configureTaskbarWindow(win);
+  attachWindowAttention(win);
   // 0.35：窗口收到的每个事件同时推给已连接的手机
   mobileAccess?.attachWindow(win);
-  // 0.34.1：用户回到窗口 → 清掉任务栏红点（代表「需要你看一下」）
-  win.on('focus', () => { try { clearAttention(win); } catch { /* 忽略 */ } });
   // 自绘窗口按钮通道（removeHandler 保证重复建窗不冲突）
   ipcMain.removeHandler('finalcheck:window-ctl');
   ipcMain.handle('finalcheck:window-ctl', (_e, action) => {
