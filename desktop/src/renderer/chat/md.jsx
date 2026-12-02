@@ -1,6 +1,6 @@
 // markdown 渲染：marked 解析 → DOMPurify 净化 → HTML 字符串（仅 assistant 消息使用）
 // 净化兜底：即使模型输出含恶意脚本/事件属性也会被剥离，渲染处用 dangerouslySetInnerHTML
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { marked, Marked, Renderer } from 'marked';
 import DOMPurify from 'dompurify';
 import { t } from '../i18n/core.mjs';
@@ -43,7 +43,7 @@ function renderAssistantMarkdown(text, copyLabel) {
         const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) => word.toString(16)).join('-');
         codeById.set(id, token.text);
         const label = escapeAttribute(copyLabel);
-        return `<div class="md-code-block">${html}<button type="button" class="md-code-copy" data-fc-code="${id}" aria-label="${label}" title="${label}"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div>`;
+        return `<div class="md-code-block">${html}<button type="button" class="md-code-copy" data-fc-code="${id}" aria-label="${label}" title="${label}"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g data-copy-icon="copy"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></g><path data-copy-icon="check" d="m5 12 4 4 10-10" stroke-width="2.6"/></svg></button></div>`;
       }
     }
   });
@@ -52,7 +52,16 @@ function renderAssistantMarkdown(text, copyLabel) {
 }
 
 export function AssistantMarkdown({ text }) {
-  const [status, setStatus] = useState('');
+  const [announcement, setAnnouncement] = useState(null);
+  const announce = (message) => setAnnouncement((previous) => ({ message, id: (previous?.id ?? 0) + 1 }));
+  const resetTimers = useRef(new Map());
+  useEffect(() => {
+    const timers = resetTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
   const copyLabel = t('复制代码');
   const { html, codeById } = useMemo(() => renderAssistantMarkdown(text, copyLabel), [text, copyLabel]);
   const onClick = async (event) => {
@@ -60,6 +69,13 @@ export function AssistantMarkdown({ text }) {
     if (!button || !event.currentTarget.contains(button)) return;
     const code = codeById.get(button.dataset.fcCode);
     if (code === undefined) return;
+    const timers = resetTimers.current;
+    const reset = () => {
+      clearTimeout(timers.get(button));
+      timers.delete(button);
+      delete button.dataset.copied;
+      button.title = copyLabel;
+    };
     try {
       const clipboard = api();
       if (clipboard?.copyText) {
@@ -67,15 +83,22 @@ export function AssistantMarkdown({ text }) {
       } else {
         await navigator.clipboard.writeText(code);
       }
+      if (!button.isConnected) return;
+      reset();
       button.dataset.copied = 'true';
       button.title = t('已复制');
-      setStatus(t('已复制'));
+      timers.set(button, setTimeout(reset, 1650));
+      announce(t('已复制'));
     } catch {
-      setStatus(t('复制失败'));
+      if (!button.isConnected) return;
+      reset();
+      announce(t('复制失败'));
     }
   };
   return <>
     <div className="md text-sm" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
-    <span role="status" className="sr-only">{status}</span>
+    <span role="status" className="sr-only">
+      {announcement && <span key={announcement.id}>{announcement.message}</span>}
+    </span>
   </>;
 }

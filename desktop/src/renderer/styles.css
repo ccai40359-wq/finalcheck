@@ -549,15 +549,43 @@ textarea:focus-visible, input:focus-visible { outline: none; }
   place-items: center;
   width: 1.8rem;
   height: 1.8rem;
-  border: 1px solid rgb(var(--fc-edge) / 0.8);
+  border: 1px solid rgb(var(--fc-edge) / 0.55);
   border-radius: 6px;
   color: rgb(var(--fc-mute));
-  background: rgb(var(--fc-sunken));
+  background: transparent;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
 }
 .md-code-copy:hover,
-.md-code-copy:focus-visible,
-.md-code-copy[data-copied="true"] { color: rgb(var(--fc-ink)); }
+.md-code-copy:focus-visible {
+  color: rgb(var(--fc-ink));
+  background-color: rgb(var(--fc-lift) / 0.06);
+  border-color: rgb(var(--fc-edge) / 0.85);
+}
+.md-code-copy:active { background-color: rgb(var(--fc-lift) / 0.1); }
+.md-code-copy [data-copy-icon] {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.md-code-copy [data-copy-icon="check"],
+.md-code-copy[data-copied="true"] [data-copy-icon="copy"] {
+  opacity: 0;
+  transform: scale(0.9);
+}
+.md-code-copy[data-copied="true"] [data-copy-icon="check"] {
+  opacity: 1;
+  transform: none;
+}
+.md-code-copy[data-copied="true"] {
+  color: rgb(var(--fc-ink));
+  background-color: rgb(var(--fc-lift) / 0.1);
+  border-color: rgb(var(--fc-edge) / 0.85);
+}
 .md-code-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .md-code-copy,
+  .md-code-copy [data-copy-icon] { transition: none; }
+}
 
 /* 表格：中性细线 + 浅表头，只画横线（竖线太密像 Excel） */
 .md table {
