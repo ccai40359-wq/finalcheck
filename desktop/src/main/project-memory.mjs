@@ -1,43 +1,141 @@
-// 项目记忆：以项目根的 AGENTS.md 为唯一载体（对齐 ZCode/Claude Code 的约定）
-// - 读：每轮对话开始时整篇注入 system 上下文（截断保护），模型据此遵守项目约定
-// - 写：用户明确说「记住…」时由 remember_project 追加到「## 记忆」小节（去重、带日期）
-// 文件属于用户的项目（可提交、可 review、可手改），FinalCheck 不另建黑盒记忆库
-import { readFile, writeFile } from 'node:fs/promises';
+// 项目根提供全局约定，子目录的 AGENTS.md 只适用于各自范围。
+// remember_project 更新用户可编辑、可提交的项目规则。
+import { randomUUID } from 'node:crypto';
+import { lstat, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MEMORY_FILE = 'AGENTS.md';
 const MAX_CHARS = 8000;
+const MAX_MEMORY_SCAN_BYTES = 256 * 1024;
+const RECENT_FACTS_CHARS = 1600;
+const MAX_SCOPED_CHARS = 16000;
+const pendingWrites = new Map();
 
 const fileOf = (projectPath) => path.join(projectPath, MEMORY_FILE);
 
-// 读项目记忆；没有/为空 → null
-export async function readProjectMemory(projectPath) {
-  if (!projectPath) return null;
+async function optional(operation) {
   try {
-    const raw = await readFile(fileOf(projectPath), 'utf8');
-    const text = raw.trim();
-    if (!text) return null;
-    const truncated = text.length > MAX_CHARS;
-    return {
-      file: fileOf(projectPath),
-      text: truncated ? text.slice(0, MAX_CHARS) + `\n…[AGENTS.md 已截断，原文 ${text.length} 字符；需要时用 read_file 读全文]` : text,
-      chars: text.length,
-      truncated
-    };
-  } catch {
-    return null; // 不存在 = 没有项目记忆，不报错
+    return await operation();
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
   }
 }
 
+function memoryEntry(file, raw, limit = MAX_CHARS, partial = false, keepFacts = false) {
+  const text = raw.trim();
+  if (!text) return null;
+  const truncated = partial || text.length > limit;
+  const note = partial ? '\n…[AGENTS.md 已截断；需要时用 read_file 读全文]'
+    : `\n…[AGENTS.md 已截断，原文 ${text.length} 字符；需要时用 read_file 读全文]`;
+  let snippet = text;
+  if (truncated) {
+    const facts = keepFacts ? recentFacts(text, limit - note.length) : '';
+    snippet = text.slice(0, Math.max(0, limit - note.length - facts.length)) + note + facts;
+  }
+  return {
+    file,
+    text: snippet,
+    chars: text.length,
+    truncated
+  };
+}
+
+function recentFacts(text, available) {
+  const title = '\n\n已保存的项目记忆节选\n';
+  let remaining = Math.min(RECENT_FACTS_CHARS, available) - title.length;
+  const facts = [];
+  for (const row of text.split(/\r?\n/).reverse()) {
+    if (!/^- .+ <!-- \d{4}-\d{2}-\d{2} -->$/.test(row) || facts.includes(row)) continue;
+    if (row.length + 1 > remaining) break;
+    facts.unshift(row);
+    remaining -= row.length + 1;
+  }
+  return facts.length ? title + facts.join('\n') : '';
+}
+
+async function regularFile(file) {
+  const stat = await optional(() => lstat(file));
+  if (stat && !stat.isFile()) throw new Error(`AGENTS.md 不是普通文件：${file}`);
+  return stat;
+}
+
+export async function readProjectMemory(projectPath) {
+  if (!projectPath) return null;
+  const file = fileOf(projectPath);
+  if (!await regularFile(file)) return null;
+  return readScopedFile(file, MAX_CHARS, true);
+}
+
+function within(root, target) {
+  const relative = path.relative(root, target);
+  return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+}
+
+async function readScopedFile(file, limit, keepFacts = false) {
+  const stat = await optional(() => lstat(file));
+  if (!stat?.isFile()) return null;
+  // A bounded byte prefix leaves enough room for UTF-8 before limiting characters.
+  const handle = await optional(() => open(file, 'r'));
+  if (!handle) return null;
+  try {
+    const maxBytes = keepFacts ? MAX_MEMORY_SCAN_BYTES : MAX_CHARS * 4 + 4;
+    const bytes = Buffer.alloc(Math.min(stat.size, maxBytes));
+    const { bytesRead } = await handle.read(bytes);
+    return memoryEntry(file, bytes.toString('utf8', 0, bytesRead), limit, stat.size > bytesRead, keepFacts);
+  } finally { await handle.close(); }
+}
+
+export async function readScopedProjectMemory(projectPath, targetPath) {
+  if (!projectPath || !targetPath) return [];
+  const project = path.resolve(projectPath);
+  const target = path.resolve(project, targetPath);
+  if (!within(project, target)) return [];
+  const root = await optional(() => realpath(project));
+  if (!root) return [];
+
+  const directories = [];
+  let directory = root;
+  for (const component of path.relative(project, target).split(path.sep).filter(Boolean)) {
+    const next = path.join(directory, component);
+    const stat = await optional(() => lstat(next));
+    if (!stat) break;
+    if (stat.isSymbolicLink()) return [];
+    if (!stat.isDirectory()) break;
+    directory = next;
+    directories.push(directory);
+  }
+  // Reserve the available context for the most specific rules first.
+  let remaining = MAX_SCOPED_CHARS;
+  const entries = [];
+  for (const scopedDir of directories.reverse()) {
+    const resolved = await optional(() => realpath(scopedDir));
+    if (!resolved || path.relative(scopedDir, resolved) !== '') continue;
+    if (remaining < 120) {
+      const file = fileOf(resolved);
+      if ((await optional(() => lstat(file)))?.isFile()) {
+        entries.push({ file, text: '作用域上下文已满。修改前请用 read_file 读取此 AGENTS.md。', truncated: true,
+          relativePath: path.relative(root, file).split(path.sep).join('/') });
+      }
+      continue;
+    }
+    const entry = await readScopedFile(fileOf(resolved), Math.min(remaining, MAX_CHARS));
+    if (!entry) continue;
+    remaining -= entry.text.length;
+    entries.push({ ...entry, relativePath: path.relative(root, entry.file).split(path.sep).join('/') });
+  }
+  return entries.reverse();
+}
+
 // 把一条事实插到「## 记忆」小节末尾；没有该小节就在文件末尾新建
-function insertUnderSection(raw, section, line) {
-  const lines = raw.split('\n');
-  const head = new RegExp(`^##\\s*${section}\\s*$`);
+function insertUnderSection(raw, section, line, eol) {
+  const lines = raw.match(/[^\n]*\n|[^\n]+$/g) || [];
+  const head = /^##\s*(.*?)\s*$/;
   let start = -1;
-  for (let i = 0; i < lines.length; i++) if (head.test(lines[i].trim())) start = i;
+  for (let i = 0; i < lines.length; i++) if (head.exec(lines[i].trim())?.[1] === section) start = i;
   if (start === -1) {
-    const body = raw.replace(/\s+$/, '');
-    return (body ? body + '\n\n' : '') + `## ${section}\n\n${line}\n`;
+    const gap = !raw ? '' : /\r?\n\r?\n$/.test(raw) ? '' : raw.endsWith('\n') ? eol : eol.repeat(2);
+    return raw + gap + [`## ${section}`, '', line, ''].join(eol);
   }
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
@@ -45,7 +143,26 @@ function insertUnderSection(raw, section, line) {
   }
   let at = end;
   while (at > start + 1 && lines[at - 1].trim() === '') at--; // 插到本节最后一条非空之后
-  return [...lines.slice(0, at), line, ...lines.slice(at)].join('\n');
+  const before = lines.slice(0, at).join('');
+  return before + (before.endsWith('\n') ? '' : eol) + line + eol + lines.slice(at).join('');
+}
+
+async function writeAtomic(file, contents, mode) {
+  const temporary = path.join(path.dirname(file), `.${MEMORY_FILE}.${randomUUID()}.tmp`);
+  try {
+    const handle = await open(temporary, 'wx', mode);
+    try {
+      await handle.writeFile(contents, 'utf8');
+      await handle.sync();
+    } finally { await handle.close(); }
+    await rename(temporary, file);
+  } finally { await optional(() => unlink(temporary)); }
+}
+
+function ruleVisibility(file, raw, line) {
+  const bytes = Buffer.from(raw);
+  const entry = memoryEntry(file, bytes.subarray(0, MAX_MEMORY_SCAN_BYTES).toString('utf8'), MAX_CHARS, bytes.length > MAX_MEMORY_SCAN_BYTES, true);
+  return { visible: entry.text.includes(line), truncated: entry.truncated };
 }
 
 // AGENTS.md 是项目「宪法」：下次任何人/任何 agent 打开项目都该成立的事实，不是任务日志。
@@ -90,23 +207,39 @@ export async function rememberProject(projectPath, fact, { kind = 'rules', repla
     return { added: false, rejected: true, error: `没写入 AGENTS.md：${problems.join('；')}。改写后再调用 remember_project。` };
   }
   const heading = section || MEMORY_KINDS[kind] || MEMORY_KINDS.rules;
-  const file = fileOf(projectPath);
-  let raw = '';
-  try { raw = await readFile(file, 'utf8'); } catch { /* 首条记忆：新建 AGENTS.md */ }
+  const file = fileOf(await realpath(projectPath));
+  const key = process.platform === 'win32' ? file.toLowerCase() : file;
+  const pending = pendingWrites.get(key) || Promise.resolve();
+  const next = pending.catch(() => {}).then(() => saveProjectRule(file, text, heading, replace));
+  pendingWrites.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (pendingWrites.get(key) === next) pendingWrites.delete(key);
+  }
+}
+
+async function saveProjectRule(file, text, heading, replace) {
+  const stat = await regularFile(file);
+  const raw = stat ? await readFile(file, 'utf8') : '';
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const line = `- ${text} <!-- ${new Date().toISOString().slice(0, 10)} -->`;
   const old = String(replace || '').trim();
   if (old) {
-    const lines = raw.split(/\r?\n/);
-    const idx = lines.findIndex((l) => /^\s*-\s/.test(l) && l.includes(old));
+    const lines = raw.match(/[^\n]*\n|[^\n]+$/g) || [];
+    const matches = lines.map((row, index) => ({ row, index })).filter(({ row }) => /^\s*- +/.test(row) && row.includes(old));
+    if (matches.length > 1) return { added: false, error: '匹配多个条目，请提供可唯一定位的原文' };
+    const idx = matches[0]?.index ?? -1;
     if (idx < 0) return { added: false, error: `没找到要替换的旧条目（「${old.slice(0, 40)}」）：先 read_file 看 AGENTS.md 原文，复制旧条目里的一段文字再传 replace` };
     const before = lines[idx];
-    lines[idx] = line;
-    await writeFile(file, lines.join(eol), 'utf8');
-    return { file, added: false, replaced: true, before: before.trim(), line };
+    lines[idx] = line + (before.match(/\r?\n$/)?.[0] || '');
+    const updated = lines.join('');
+    await writeAtomic(file, updated, stat?.mode);
+    return { file, added: false, replaced: true, before: before.trim(), line, ...ruleVisibility(file, updated, line) };
   }
-  if (raw.includes(text.slice(0, 80))) return { file, added: false, reason: 'AGENTS.md 里已有相同内容，未重复写入' };
-  const next = insertUnderSection(raw.replace(/\r\n/g, '\n'), heading, line);
-  await writeFile(file, eol === '\r\n' ? next.replace(/\n/g, '\r\n') : next, 'utf8');
-  return { file, added: true, section: heading, line };
+  const existing = raw.split(/\r?\n/).find((row) => row.trim().replace(/\s+<!-- .*? -->$/, '') === '- ' + text);
+  if (existing) return { file, added: false, reason: 'AGENTS.md 里已有相同内容，未重复写入', ...ruleVisibility(file, raw, existing.trim()) };
+  const updated = insertUnderSection(raw, heading, line, eol);
+  await writeAtomic(file, updated, stat?.mode);
+  return { file, added: true, section: heading, line, ...ruleVisibility(file, updated, line) };
 }

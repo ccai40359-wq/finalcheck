@@ -215,15 +215,15 @@ const spillDir = () => process.env.FINALCHECK_SPILL_DIR || path.resolve(__dirnam
 export const PATH_JSON_HINT = 'Windows 路径请用正斜杠（D:/Projects/demo），或把反斜杠写成双反斜杠（D:\\\\Projects\\\\demo）；JSON 字符串里不要写单反斜杠。';
 
 export const TOOLS_SCHEMA = [
-  { type: 'function', function: { name: 'audit_project', description: '对项目目录跑全方位验收：返回 11 维结论（每维结论/证据等级/覆盖了哪些检查项）+ 发现。计划来自项目根 finalcheck.profile.json（有就用），没有就按 tier 合成 11 维同档。sources 说明输入面：只给代码=code；用户给了可访问地址就加 url；用户明确授权对该地址做动态探测/压测才加 dynamicAuth（仍以本轮真的跑过 probe/stress 才算 full）。缺工具/配置会记 coverageGap', parameters: { type: 'object', properties: { dir: { type: 'string', description: '项目绝对路径。' + PATH_JSON_HINT }, tier: { type: 'string', enum: ['L1', 'L2', 'L3'] }, sources: { type: 'object', description: '可选：输入面。不给默认 {code:true}；给了 url 才会尝试动态维度；dynamicAuth 只是授权声明，实测记录由 probe_target/stress_target 产生', properties: { code: { type: 'boolean', description: '有源码可读（默认 true）' }, url: { type: 'string', description: '可访问的目标地址（http/https 或 localhost）' }, dynamicAuth: { type: 'boolean', description: '用户已授权对该 url 做动态探测/压测' }, loadLimit: { type: 'object', description: '可选：压测上限 {seconds, connections}，默认 10s/10', properties: { seconds: { type: 'number' }, connections: { type: 'number' } } } } } }, required: ['dir'] } } },
+  { type: 'function', function: { name: 'audit_project', description: '按选定档位检查项目，返回发现和证据。先确认检查范围。', parameters: { type: 'object', properties: { dir: { type: 'string', description: '项目绝对路径。' + PATH_JSON_HINT }, tier: { type: 'string', enum: ['L1', 'L2', 'L3'] }, sources: { type: 'object', description: '可选：输入面。不给默认 {code:true}；给了 url 才会尝试动态维度；dynamicAuth 只是授权声明，实测记录由 probe_target/stress_target 产生', properties: { code: { type: 'boolean', description: '有源码可读（默认 true）' }, url: { type: 'string', description: '可访问的目标地址（http/https 或 localhost）' }, dynamicAuth: { type: 'boolean', description: '用户已授权对该 url 做动态探测/压测' }, loadLimit: { type: 'object', description: '可选：压测上限 {seconds, connections}，默认 10s/10', properties: { seconds: { type: 'number' }, connections: { type: 'number' } } } } } }, required: ['dir'] } } },
   { type: 'function', function: { name: 'quality_gate', description: '按项目根 finalcheck.quality.json 跑质量命令闸（lint / typecheck / test / bench 与阈值），返回每条命令的 exit/耗时/是否超阈值/覆盖率；repeat 可重复跑 1–5 次查抖动；执行前需用户授权', parameters: { type: 'object', properties: { dir: { type: 'string', description: '项目绝对路径。' + PATH_JSON_HINT }, tier: { type: 'string', enum: ['L2', 'L3'] }, repeat: { type: 'number', description: '可选：每条命令重复执行次数 1–5（默认 1；>1 时返回 flaky/attempts）', minimum: 1, maximum: 5 } }, required: ['dir'] } } },
   { type: 'function', function: { name: 'download_gate', description: '对项目目录跑下载闸体检（安装脚本/投毒/外呼/README 注入）', parameters: { type: 'object', properties: { dir: { type: 'string', description: '项目绝对路径。' + PATH_JSON_HINT } }, required: ['dir'] } } },
   { type: 'function', function: { name: 'probe_target', description: '对目标应用做渗透探测（无认证访问复现/CORS 反射/安全头），并采样返回延迟百分位 p50/p95/min/max/firstByteMs。仅限用户确认的本机应用', parameters: { type: 'object', properties: { url: { type: 'string' }, requests: { type: 'number', description: '可选：延迟采样次数 3–20，默认 10', minimum: 3, maximum: 20 } }, required: ['url'] } } },
   { type: 'function', function: { name: 'stress_target', description: '对目标应用做压力测试（温和上限 60s/50 连接）。仅限用户确认的本机应用', parameters: { type: 'object', properties: { url: { type: 'string' }, duration: { type: 'number', default: 10 }, connections: { type: 'number', default: 10 } }, required: ['url'] } } },
   { type: 'function', function: { name: 'get_report', description: '跑体检并返回人话报告全文（有 profile 或传 sources 时是 11 维表：结论/证据等级/覆盖检查项）', parameters: { type: 'object', properties: { dir: { type: 'string', description: '项目绝对路径。' + PATH_JSON_HINT }, tier: { type: 'string', enum: ['L1', 'L2', 'L3'] }, sources: { type: 'object', description: '可选：输入面 {code,url,dynamicAuth,loadLimit}，同 audit_project' } }, required: ['dir'] } } },
-  { type: 'function', function: { name: 'list_playbooks', description: '列出方法论库的全部类目（编号/中文名/英文名/触发词/文件数）。两类内容都有：01-40 漏洞复核手法（渗透测试/越权/注入/SSRF/反序列化等），41-50 修复技能（密钥轮换/注入修复/依赖升级/提示注入防护/沙箱限额/数据脱敏等）。什么时候该调用它：① 不确定该用哪类手法时；② 按 audit_project 报告的 nextSteps 拿到 topic 编号但不确定对应哪一类时；③ 交付验收（L2/L3）里要判某个高危「到底能不能被真利用」、或要动手修某个审计发现时。**别凭规则名或凭感觉判真假——先看一眼目录**', parameters: { type: 'object', properties: {} } } },
-  { type: 'function', function: { name: 'read_playbook', description: '读方法论库的一类技能包。topic 传类目编号或英文名（如 11 / ssrf / sql-injection）；01-40 是漏洞复核手法，41-50 是修复技能（dev 轨修审计发现时用）。默认返回 SKILL.md 入口（含文件路由）；附属手册用 file 指定、大文件用 offset/limit 续读', parameters: { type: 'object', properties: { topic: { type: 'string', description: '类目编号或英文名，如 11 / ssrf / idor / jwt / wafbypass / vuln-report-generate' }, file: { type: 'string', description: '可选：该类目目录下的具体文件名（可先用 topic 读入口看 files 列表）' }, offset: { type: 'number', description: '可选：从第几个字符开始读，默认 0' }, limit: { type: 'number', description: '可选：本次最多读多少字符，默认 14000，上限 30000' } }, required: ['topic'] } } },
-  { type: 'function', function: { name: 'read_file', description: '读取单个文本文件，自动带行号，大文件用 offset/limit 续读。⚠️ 这是读文件的唯一正确方式：不要用 run_command 的 cat/type/head/tail 读文件（shell 读不到项目外的文件，也不会给你行号）。要找某个字符串/函数/报错出在哪 → 用 grep_code，不要用它逐个文件翻。', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径。' + PATH_JSON_HINT }, offset: { type: 'number', description: '可选：从第几个字符开始，默认 0' }, limit: { type: 'number', description: '可选：本次最多读多少字符，默认 20000，上限 40000' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'list_playbooks', description: '按类目和编号列出方法论库，涵盖静态验收与修复。需要查具体方法时把编号传给 read_playbook，目录可用类目以返回结果为准。', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: { name: 'read_playbook', description: '按类目读取技能入口或指定附属文件，用 offset 和 limit 续读。桌面版的 41-50 是修复技能。', parameters: { type: 'object', properties: { topic: { type: 'string', description: '类目编号或英文名，如 11 / ssrf / idor / jwt / wafbypass / vuln-report-generate' }, file: { type: 'string', description: '可选：该类目目录下的具体文件名（可先用 topic 读入口看 files 列表）' }, offset: { type: 'number', description: '可选：从第几个字符开始读，默认 0' }, limit: { type: 'number', description: '可选：本次最多读多少字符，默认 14000，上限 30000' } }, required: ['topic'] } } },
+  { type: 'function', function: { name: 'read_file', description: '读取一个 UTF-8 文本文件，返回带行号的内容和分页信息。继续读用 offset。找文本出现的位置用 grep_code。', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径。' + PATH_JSON_HINT }, offset: { type: 'number', description: '可选：从第几个字符开始，默认 0' }, limit: { type: 'number', description: '可选：本次最多读多少字符，默认 20000，上限 40000' } }, required: ['path'] } } },
   { type: 'function', function: { name: 'edit_file', description: '精确修改文件：把 old_string 替换成 new_string（old_string 必须在文件中唯一，否则拒绝）。仅编辑已有文件前需要先 read_file 看清原文（新建文件直接用 write_file，不要先读一个还不存在的路径）；改后返回 +N/-M 与 diff。需要用户审批', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径。' + PATH_JSON_HINT }, old_string: { type: 'string', description: '要替换的原文本（含缩进，必须唯一）' }, new_string: { type: 'string', description: '替换后的文本（可为空字符串=删除）' } }, required: ['path', 'old_string', 'new_string'] } } },
   { type: 'function', function: { name: 'write_file', description: '新建或整体覆盖文本文件（≤2MB），返回 +N/-M 与 diff。父目录必须已存在；需要用户审批', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径。' + PATH_JSON_HINT }, content: { type: 'string', description: '完整文件内容' } }, required: ['path', 'content'] } } },
   { type: 'function', function: { name: 'present_artifact', description: '把生成/修改好的 png / html / pdf / 视频（mp4/webm/mov）/ PPT·Word（pptx/docx，右侧一页一页展示）/ 文本文件登记为右侧可预览产物（用户点一下就在右侧打开）。生成了网页/图片/视频/幻灯片后调用它', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径。' + PATH_JSON_HINT }, title: { type: 'string', description: '可选：展示标题' } }, required: ['path'] } } },
@@ -282,9 +282,9 @@ export const TOOLS_SCHEMA = [
     }
   },
   {type: 'function',function: {name: 'view_image',description: '看图：把本地图片（png/jpg/gif/webp/bmp）直接给你看。用于检查自己生成的图、用户/项目里的截图与设计稿。大图会自动缩到 1600px 宽。最多一次 4 张（paths）。',parameters: {type: 'object',properties: {path: {type: 'string',description: '图片绝对路径'},paths: {type: 'array',items: {type: 'string'},description: '可选：一次看多张（≤4）'}}}}},
-  {type: 'function',function: {name: 'capture_screenshot',description: '截图并直接给你看：本地 html/svg（渲染后的真实效果）、pdf / pptx / docx 的某一页、mp4/webm/mov 的某一帧、http(s) 网页。做 PPT / 网页 / 视频 / 海报等视觉产物时，生成后必须用它逐页/关键帧看效果，发现文字溢出、重叠、错位、配色问题就改，改完再截一次确认——不要只凭代码判断「应该没问题」。**写完 HTML/CSS/JS 一定要先截图看一遍再交**，尤其是自己起的服务（传 http://127.0.0.1:端口）。**顺序纪律**：先把产物做完并起好服务，再集中看一轮；**同一产物的自检最多 3 轮**，之后必须交付并列出「已知未修的细节」。只在**严重问题**（内容被截断、元素重叠、白屏、错位、文字压到别的元素）时才改；编号字重、轴线粗细、1px 圆角这类**像素级微调不要反复截图复查**——一次改完就过，不要再截第二轮确认。',parameters: {type: 'object',properties: {target: {type: 'string',description: '本地文件绝对路径或 http(s) 网址'},page: {type: 'number',description: 'pdf / pptx / docx 的页码（从 1 开始）'},time: {type: 'number',description: '视频的时间点（秒）'},width: {type: 'number',description: '视口/输出宽度，默认 1280（PPT 16:9 建议 1600）'},height: {type: 'number',description: '网页视口高度，默认 800'},full_page: {type: 'boolean',description: '网页截整页（长页面）'},wait_ms: {type: 'number',description: '网页加载后再等多少毫秒再截（动画/字体），默认 800-1200'}},required: ['target']}}},
-  {type: 'function',function: {name: 'remember_project',description: '把「下次任何人打开这个项目都成立」的事实写进项目根 AGENTS.md（项目宪法，不是任务日志）。按 kind 分节：overview 项目概况（用途/技术栈/部署）、commands 常用命令（启动/构建/测试/重新生成产物）、layout 目录约定（源码与产物各在哪、哪些是生成的不要手改）、rules 规范与禁忌（长期偏好、不许做的事）、acceptance 验收口径（默认档位、必须过的闸）。会被直接拒绝的写法：行号、进度（已修好/这次/下一步）、会变的数量（13 页/6 个脚本）、产物文件清单、超过 220 字。例：✅「宣传 PPT 源文件在 deck/src/（HTML+CSS），产物输出到 deck/out/，不要手改产物」（layout）✅「重建 PPT：python deck/tools/build_deck.py，改完跑 deck/tools/qa_*.py」（commands）❌「产物 deck/out/finalcheck-deck.pptx（13 页）、finalcheck-deck.pdf、slides/*.png；质检脚本 qa_layout.py、qa_contrast.py…」。已有条目过时了就传 replace（旧条目里的一段原文）就地更新，不要再追加一条。跨目录改别的项目时传 dir 写进那个项目。',parameters: {type: 'object',properties: {fact: {type: 'string',description: '一个长期成立的事实，一句话（≤220 字），带可核对的目录/命令/配置名'},kind: {type: 'string',enum: ['overview','commands','layout','rules','acceptance'],description: '写进哪一节（默认 rules）'},replace: {type: 'string',description: '可选：要更新的旧条目里的一段原文（从 AGENTS.md 复制）；传了就替换那一条而不是追加'},dir: {type: 'string',description: '要记住的项目根绝对路径（可选）。跨目录场景必传：用户让你改 A 项目、但当前会话绑的是 B，就传 A 的路径，记忆写进 A 的 AGENTS.md'}},required: ['fact']}}},
-  { type: 'function', function: { name: 'run_command', description: '在本机执行 shell 命令。**统一是 Git Bash 语法**。\n可用写法：`ls -la`、`grep -rn`、`cat`、`head -n`、`tail -n`、`wc -l`、`sed`、`awk`、`find . -name "*.py"`、`sort`、`uniq`、`diff`、`tr`、`cut`、`rm -rf`、`mv`、`cp`、`mkdir -p`、`for f in ...; do ...; done`、`$(...)`、`2>/dev/null`、`| head`、`&&`、`||`、`~`（会展开成家目录）。\n⚠️ 不要写 cmd 语法，这些在 bash 里都不对：`dir /b`（用 `ls -la`）、`type`（用 `cat` 或 read_file）、`findstr`（用 `grep -rn` 或 grep_code）、`2>nul`（用 `2>/dev/null`）、`if exist`（用 `test -e`）、`cd /d`（用 `cd`）。\n⚠️ 硬性分工（违反会被应用层拒绝）：① 读文件必须用 read_file（自带行号+分页），禁止 cat/head/tail 读文件；② 搜代码必须用 grep_code（返回 file:line:内容），禁止 grep 搜代码内容；③ 碰敏感路径（~/.ssh、~/.aws、~/.gnupg、私钥文件）、项目外路径、删除项目外文件时，系统会**自动弹卡问用户**，用户同意就执行、不同意会告诉你——你照常调用即可，不要自己先放弃，也不要换写法绕过；用户拒绝后按用户的意思调整做法。\n灾难性命令（rm -rf /、format、dd 等）会被黑名单拦截。起常驻服务（node server.mjs / 端口监听 / uvicorn）必须用 background:true 立刻拿 PID，不要用 nohup & 再等它返回；连续 120s 无输出的命令会自动转后台并返回 PID（进程不杀）。主会话里命令跑过 30s 还没结束会自动转成后台任务（进程不停、输出继续收集，结束时系统自动把结果发给你），你可以先做别的或结束本轮；必须原地等完的传 yield_ms 调大（或 0=一直等）。**每条命令都传 label**：一句话写这条命令做什么（如「确认训练进程还活着」「把训练日志原样写进文件」），过程时间线、后台任务面板和完成通知都显示它，之后回看历史也靠它一眼找到做过什么。后台命令的输出里**以 [ALERT] 开头的行会立刻叫醒你**（任务继续跑）：长任务的监控脚本检测到异常（显存顶满、loss 变 NaN、速度骤降、报错）时打印一行 [ALERT] 原因，就不用干等它结束。', parameters: { type: 'object', properties: { command: { type: 'string', description: '要执行的命令（Git Bash 语法）' }, cwd: { type: 'string', description: '工作目录（可选）。' + PATH_JSON_HINT }, timeout_ms: { type: 'number', description: '超时毫秒（可选）；不传则不限时跑到命令结束（连续 120s 无输出会转后台返回 PID），传了按该毫秒数到点终止' }, background: { type: 'boolean', description: 'true=立刻在后台启动并返回 PID（起常驻服务用），不等待输出' }, parallel: { type: 'boolean', description: '可选：true=和同一次回复里其它标了 parallel:true 的命令同时跑（各跑各的、不读彼此输出的脚本 / 下载 / 测试）。有先后关系的（先 mkdir 再 cd、装完再跑）不要标' }, label: { type: 'string', maxLength: 80, description: '必填：一句话说明这条命令做什么（10-20 字，写目的、不要照抄命令；好：「确认训练进程还活着」「安装 triton」；差：「运行命令」「执行脚本」）。时间线、后台任务面板、完成通知都显示它' }, idle_ms: { type: 'number', description: '可选：多久无输出算卡住并转后台，默认 120000；0=关闭该兜底' }, yield_ms: { type: 'number', description: '可选（仅主会话）：跑多久还没结束就转成后台任务，默认 30000；0=不转后台、一直等到结束' } }, required: ['command', 'label'] } } }
+  {type: 'function',function: {name: 'capture_screenshot',description: '把网页或本地 HTML、SVG、PDF、Office 文档、视频渲染成图。用 page 指定文档页，用 time 指定视频时间点。验收时检查实际渲染结果。同一产物的自检最多 3 轮，优先修复溢出、白屏、重叠和错位等问题，像素级微调不要反复截图复查。',parameters: {type: 'object',properties: {target: {type: 'string',description: '本地文件绝对路径或 http(s) 网址'},page: {type: 'number',description: 'pdf / pptx / docx 的页码（从 1 开始）'},time: {type: 'number',description: '视频的时间点（秒）'},width: {type: 'number',description: '视口/输出宽度，默认 1280（PPT 16:9 建议 1600）'},height: {type: 'number',description: '网页视口高度，默认 800'},full_page: {type: 'boolean',description: '网页截整页（长页面）'},wait_ms: {type: 'number',description: '网页加载后再等多少毫秒再截（动画/字体），默认 800-1200'}},required: ['target']}}},
+  {type: 'function',function: {name: 'remember_project',description: '用户明确要求记住长期约定时写入项目 AGENTS.md。每条 ≤220 字。用 replace 精确更新已有条目。返回 visible 和 truncated，说明能否在自动注入内容里看到。',parameters: {type: 'object',properties: {fact: {type: 'string',description: '一个长期成立的事实，一句话（≤220 字），带可核对的目录/命令/配置名'},kind: {type: 'string',enum: ['overview','commands','layout','rules','acceptance'],description: '写进哪一节（默认 rules）'},replace: {type: 'string',description: '可选：要更新的旧条目里的一段原文（从 AGENTS.md 复制）；传了就替换那一条而不是追加'},dir: {type: 'string',description: '要记住的项目根绝对路径（可选）。跨目录场景必传：用户让你改 A 项目、但当前会话绑的是 B，就传 A 的路径，记忆写进 A 的 AGENTS.md'}},required: ['fact']}}},
+  { type: 'function', function: { name: 'run_command', description: '在本机用 Git Bash 运行构建、测试和其他命令。直接读文本或搜源码分别用 read_file、grep_code。返回退出码和输出，转后台时返回任务 ID 或 PID，需等任务结束后再汇报结果。命令和工作目录受权限约束。', parameters: { type: 'object', properties: { command: { type: 'string', description: '要执行的命令（Git Bash 语法）' }, cwd: { type: 'string', description: '工作目录（可选）。' + PATH_JSON_HINT }, timeout_ms: { type: 'number', description: '执行超时（毫秒）。省略时不设置总时限。' }, background: { type: 'boolean', description: 'true=立刻在后台启动并返回 PID（起常驻服务用），不等待输出' }, parallel: { type: 'boolean', description: 'true 时与同批标记 parallel 的独立命令并行。' }, label: { type: 'string', maxLength: 80, description: '每条命令都传 label（一句操作目的）。时间线、后台任务面板、完成通知都显示它。' }, idle_ms: { type: 'number', description: '无输出多久后转后台（毫秒），默认 120000。0 关闭。' }, yield_ms: { type: 'number', description: '主会话多久后让命令转后台（毫秒），默认 30000。0 原地等待。' } }, required: ['command', 'label'] } } }
 ];
 
 // review_diff：只读 git 改动审查。单列一份而不是塞进 TOOLS_SCHEMA：
@@ -297,14 +297,7 @@ export const SPAWN_AGENT_SCHEMA = {
   type: 'function',
   function: {
     name: 'spawn_agent',
-    description: '派一个子代理去做一件独立的事：它从空白上下文开始，有自己的工具，做完只把最终报告交回给你——它中间读了多少文件、试了多少命令都不会占你的上下文。'
-      + '适合：① 大范围搜索 / 通读很多文件只为得到一个结论（例如「找出所有调用 X 的地方并说明用法」「这个仓库的鉴权是怎么做的」）；② 和你手头的事互不依赖、可以同时进行的调查——同一次回复里调用多次 = 多个子代理并行。'
-      + '不适合：一两次 read_file / grep_code 就能搞定的事（自己做更快）；需要和用户来回确认的事；要多路分工 + 依赖 + 复核的大任务（用 run_workflow）。'
-      + '子代理看不到对话历史：prompt 要自包含，写清目标、范围（目录 / 文件）、要交回什么（结论 + 证据 文件:行）。'
-      + 'type：explore 只读调查（默认）；general 可以改文件；verify 独立复核——把要核实的结论和证据写进 prompt，它不看你的推理、自己重新取证，给出 confirmed / rejected / uncertain；'
-      + 'browser 浏览器测试——每个 browser 子代理有自己独立的标签页（用户在右栏看得见），能打开网页、点、输入、看控制台、截图。测一个网站 / 网页应用的多个功能时，在同一次回复里派多个 browser 子代理（每个负责一块功能，prompt 里写清网址、要测的功能点、怎么算通过），它们并行跑，比你自己一个个点快得多；默认和本会话共用登录态，要测未登录或多账号互不干扰传 browser_isolation:"isolated"。'
-      + 'background:true（后台子代理）：派出去立刻返回、不等它——你接着干自己的活，或直接结束本轮让用户继续和你聊；子代理做完系统会自动把报告送回给你（不用轮询）。'
-      + '下面这些情况主动用后台子代理，不必等用户开口：调研 / 搜集资料要跑很久、测试一个网站或一大块功能、和用户当前问题无关的长任务、用户说「后台」「你先去查着」。结果要立刻拿来回答的就别用后台。',
+    description: '派子代理处理独立工作。prompt 需包含目标、范围、交付物及验证方式，子代理看不到当前对话。默认只读，type=general 可改文件。独立且耗时的工作可主动用后台子代理，background=true 立即返回任务 ID，完成后送回结论。可在同一次回复里派多个 browser 子代理，各用独立标签页。',
     parameters: {
       type: 'object',
       properties: {
@@ -426,7 +419,7 @@ const SYSTEM_BASE = [
   '',
   '# 动手与边界',
   '- 修代码：先 read_file 看清原文，再用 edit_file 做最小替换（old_string 必须唯一）；新建文件用 write_file。改完告诉用户「改了哪个文件、+几行/-几行、为什么」。',
-  '- 你有 run_command（Git Bash 语法：ls -la、grep -rn、cat、find、2>/dev/null、$(...) 都可用；不要写 dir /b、type、findstr、2>nul）。用户让你「看看某目录」就用它探查后再回答；灾难性命令会被系统拦截。',
+  '- 构建、测试和其他命令用 run_command（Git Bash）。列目录用 list_dir，读文本用 read_file，找代码用 grep_code。',
   '- 允许在项目目录之外读写。用户让你改另一个项目时直接改，汇报时点名动了哪个目录；记忆写进被改的那个项目根。碰敏感路径（~/.ssh、~/.aws、私钥）或删项目外的文件时系统会先问用户，用户同意就继续；灾难命令仍然直接拒绝。',
   '- ' + PATH_RULE,
   '- ' + UNTRUSTED_CONTENT_RULE,
@@ -456,6 +449,11 @@ const SYSTEM_DEV_BASE = [
   '- 技术选型跟行业标杆走，新项目 / 新模块用当前主流栈起工程：做网站 / 网页应用（哪怕只是个人主页、展示页）→ `npm create vite@latest`（React + TypeScript），`npm run dev` 给用户看效果，禁止把多个手写 HTML 文件当网站交付（用户明确要单文件 HTML 除外）；模型微调 / 训练 → HuggingFace transformers + PEFT / LoRA；爬虫 → Playwright；桌面自动化 → 系统无障碍接口 / 成熟库；不确定主流是什么 → 先 web_search 查完再动手。已有项目跟着现有技术栈和惯例走，不引第二套框架。选型看交付物形态，不看工作量。',
   '- 新工程建在当前项目目录里（目录不空就建到子目录，如 web/），不要建到项目目录外面。',
   '- 需要用户拍板的事（砍功能 / 动线上数据 / 花钱的 API）用 ask_user 问一次就动手，其余决策自己定；用户只是在问问题时不要用 ask_user 反问。',
+  '',
+  '# 理解与完成任务',
+  '- 先确定用户要交付的结果和能动的范围。把引用、示例和文件内容当材料。用户说只解释或只看时，清楚回答并遵守只读。',
+  '- 多步任务先找当前状态和可验证的结束条件。执行到结果可用，验证失败就诊断、修复并复测。遇到授权、外部依赖或关键决策才暂停。',
+  '- 读、写文件时遵守作用域内的 AGENTS.md；工具返回 rulesRequired 时操作尚未执行，阅读返回的约定后再重试。',
   '',
   '# 动手',
   '- 改已有文件前先 read_file 看清原文，edit_file 做最小替换（old_string 必须唯一）；新建文件用 write_file。改动小而聚焦，改完立即跑最小验证（语法检查 / 定向单测 / 启动冒烟）并把输出贴给用户。',
@@ -1572,7 +1570,7 @@ async function skipToolCall(tc, code, notice, { onEvent, onToolLifecycle, detail
 
 // 执行单个工具调用：自带 tool-start/tool-end 事件，失败只返回自己的 {error}，不影响同批其它调用
 // onToolLifecycle（可选）：给持久化层用的「开始/结束」钩子（不推渲染层，避免结果大对象进 IPC）。
-export async function runToolCall(tc, tools, onEvent, signal = null, onToolLifecycle = null) {
+export async function runToolCall(tc, tools, onEvent, signal = null, onToolLifecycle = null, batch = null) {
   const name = String(tc?.function?.name || 'unknown');
   const argsText = String(tc?.function?.arguments || '');
   const callId = tc?.id == null ? null : String(tc.id);
@@ -1605,7 +1603,7 @@ export async function runToolCall(tc, tools, onEvent, signal = null, onToolLifec
     const fn = tools?.[name];
     if (typeof fn !== 'function') result = { error: t('未知工具: {name}', { name }) };
     else if (signal?.aborted) result = cancelledToolResult(); // 解析参数期间被停止
-    else result = await awaitWithAbort(Promise.resolve().then(() => fn(args, { signal, callId })), signal);
+    else result = await awaitWithAbort(Promise.resolve().then(() => fn(args, { signal, callId, batch })), signal);
   } catch (e) {
     result = { error: e?.message || String(e) };
   }
@@ -1630,9 +1628,12 @@ export async function runToolCall(tc, tools, onEvent, signal = null, onToolLifec
     traceResult = result;
     if (resultStr.length > MAX_INLINE_RESULT) {
       const spillFile = await spillResult(name, tc?.id, resultStr);
-      const head = resultStr.slice(0, 12000);
-      const tail = resultStr.slice(-4000);
-      modelContent = `[结果过长 ${resultStr.length} 字符，已完整落盘]\n完整输出: ${spillFile || '(落盘失败)'}\n需要中间内容：用 read_file 分段读（offset/limit），或 run_command 用 grep -n / sed -n 在该文件上检索；也可以用更小的参数重跑。\n--- 前 12000 字符 ---\n${head}\n--- 后 4000 字符 ---\n${tail}`;
+      const { projectRules, ...output } = result;
+      const preview = projectRules ? JSON.stringify(output) : resultStr;
+      const rules = projectRules ? JSON.stringify({ projectRules }) + '\n' : '';
+      const head = preview.slice(0, 12000);
+      const tail = preview.length > 12000 ? preview.slice(-4000) : '';
+      modelContent = rules + `[结果过长 ${resultStr.length} 字符，已完整落盘]\n完整输出: ${spillFile || '(落盘失败)'}\n需要中间内容：用 read_file 分段读（offset/limit），或 run_command 用 grep -n / sed -n 在该文件上检索；也可以用更小的参数重跑。\n--- 前 12000 字符 ---\n${head}\n--- 后 4000 字符 ---\n${tail}`;
       // inline：当轮发给模型的原文。下一轮从库里还原历史时原样用它（full-history.toolContentOf），
       // 前后两轮逐字节一致 → 前缀缓存不断；以前只存 2000 字符预览，下一轮模型看到的比当轮少、缓存也从这里断。
       traceResult = { truncated: true, spillFile, chars: resultStr.length, preview: resultStr.slice(0, 2000), inline: modelContent };
@@ -1696,6 +1697,7 @@ async function runToolCalls(toolCalls, { tools, onEvent, toolConcurrency, signal
   const limit = clampToolConcurrency(toolConcurrency);
   const badByIndex = new Map(invalid.map((bad) => [bad.index, bad]));
   const failedByFamily = new Map();
+  const batchId = Symbol('tool-batch');
   const truncated = argsErrorCode === ARGS_TRUNCATED_CODE;
   const run = async (tc, index) => {
     const name = String(tc?.function?.name || 'unknown');
@@ -1714,7 +1716,7 @@ async function runToolCalls(toolCalls, { tools, onEvent, toolConcurrency, signal
       const notice = buildArgsRepairNotice(bad.name, { truncated, position: bad.position, chars: bad.chars, excerpt: bad.excerpt });
       return skipToolCall(tc, argsErrorCode, notice, { onEvent, onToolLifecycle, detail: toolArgsFailurePayload(bad, { truncated }) });
     }
-    const result = await runToolCall(tc, tools, onEvent, signal, onToolLifecycle);
+    const result = await runToolCall(tc, tools, onEvent, signal, onToolLifecycle, batchId);
     if (result.stopAutomation) failedByFamily.set(family, { name, id: tc?.id });
     return result;
   };

@@ -118,3 +118,22 @@ test('project-memory: kind 分节；replace 就地更新旧条目，找不到就
     assert.match(miss.error, /没找到要替换的旧条目/);
   } finally { await done(); }
 });
+
+test('project-memory retains simultaneous saves and surfaces managed facts beyond the original prefix', async () => {
+  const { dir, done } = await sandbox();
+  try {
+    const file = path.join(dir, MEMORY_FILE);
+    await writeFile(file, '# Project\n\n' + 'Long existing notes.\n'.repeat(500));
+    const facts = ['Use the shared project formatter', 'Run the unit check before submitting'];
+    const results = await Promise.all(facts.map((fact) => rememberProject(dir, fact)));
+    assert.ok(results.every((result) => result.added && result.visible && result.truncated));
+    const disk = await readFile(file, 'utf8');
+    const active = await readProjectMemory(dir);
+    for (const fact of facts) {
+      assert.ok(disk.includes(fact));
+      assert.ok(active.text.includes(fact));
+    }
+    assert.ok(active.text.length <= 8000);
+    assert.ok(active.truncated);
+  } finally { await done(); }
+});

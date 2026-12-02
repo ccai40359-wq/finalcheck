@@ -1,3 +1,4 @@
+import { readScopedProjectMemory } from './project-memory.mjs';
 // Agent 工具实现（从 index.mjs 抽出：可单测、可替换权限台账）
 // 只负责「工具做什么」；工具名/参数的模型可见 schema 在 agent-service.mjs（SSOT）
 import path from 'node:path';
@@ -921,6 +922,43 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
   // 验收前置闸：只有「能向用户提问」的主 agent 才强制先问档位/维度。
   // 子代理与工作流 gate 走同一份 createAgentTools 但不传 askUser（见 ipc-agent.mjs），
   // 它们的 audit_project 必须保持原行为（gate 里没有交互通道，兜底成 L2 继续跑）。
+  const deliveredRules = new Map();
+
+  async function addProjectRules(result, target, ctx, includeMatches = false) {
+    if (!projectPath || !target) return result;
+    const matches = includeMatches ? (result.files || result.results?.map((row) => row.file) || []) : [];
+    const directories = [...new Set(matches.filter(Boolean).map((file) => path.dirname(file)))];
+    const sample = directories.slice(0, 4);
+    const groups = await Promise.all([...new Set([target, ...sample])].map((dir) => readScopedProjectMemory(projectPath, dir)));
+    const candidates = new Map(groups.flat().map((entry) => [entry.file, entry]));
+    let remaining = 16000;
+    let omitted = directories.length > sample.length;
+    const rules = [];
+    for (const { file, relativePath, text, truncated } of candidates.values()) {
+      const previous = deliveredRules.get(file);
+      if (previous?.text === text && (!ctx?.batch || previous.batch !== ctx.batch)) continue;
+      if (text.length > remaining) { omitted = true; continue; }
+      remaining -= text.length;
+      deliveredRules.set(file, { text, batch: ctx?.batch });
+      rules.push({ file: relativePath, text, truncated });
+    }
+    return rules.length || omitted ? {
+      ...result,
+      projectRules: {
+        instruction: '仅应用于各 AGENTS.md 所在目录及其子目录。更深的文件优先。须遵守用户要求和当前工具权限。',
+        rules,
+        ...(omitted ? { more: '部分搜索结果的规则未随结果展开。读取或进入具体文件/目录时会检查它的规则。' } : {})
+      }
+    } : result;
+  }
+
+  async function requireProjectRules(target, ctx) {
+    const result = await addProjectRules({}, target, ctx);
+    return result.projectRules ? {
+      ...result, rulesRequired: true, error: '操作尚未执行。请先阅读此目录的 AGENTS.md，再按其规则重试。'
+    } : null;
+  }
+
   const askBeforeAudit = requireAuditIntent === null ? typeof askUser === 'function' : !!requireAuditIntent;
   // 0.33.9：越界（敏感 / 项目外 / 删项目外）先问用户；同意就放行，不同意或没法问才拒绝
   const grantsFor = () => {
@@ -1281,7 +1319,8 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
         if (!check.ok) return check.result;
         a = { ...a, path: check.path };
       }
-      return readFileTool({ path: a?.path, offset: a?.offset, limit: a?.limit });
+      const result = await readFileTool({ path: a?.path, offset: a?.offset, limit: a?.limit });
+      return addProjectRules(result, a.path, ctx);
     },
 
     // 专用代码搜索：只读工具，与 read_file 同级（不进 APPROVAL_TOOLS、不弹审批）。
@@ -1309,7 +1348,7 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
         const r = await spawnCapture(rg, argv);
         if (r.spawnFailed) {
           // 检测到的 rg 启动失败（坏二进制/权限）：按「找不到 rg」处理，回退 findstr 不报错
-          return grepCodeFindstr({ target, glob, pattern, max });
+          return addProjectRules(await grepCodeFindstr({ target, glob, pattern, max }), target, ctx, true);
         }
         if (r.code !== 0 && r.code !== 1) {
           // rg 退出码 2 = 用法/正则错误：语义不同，不静默降级成 findstr 字面量
@@ -1317,9 +1356,9 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
         }
         const rows = r.stdout.split(/\r?\n/).filter(Boolean).map(parseGrepRow).filter(Boolean)
           .map((m) => ({ ...m, file: path.resolve(target, m.file) }));
-        return finishGrepResult(rows, { max, target, glob, pattern, engine: 'ripgrep', truncatedOut: !!r.outTruncated });
+        return addProjectRules(finishGrepResult(rows, { max, target, glob, pattern, engine: 'ripgrep', truncatedOut: !!r.outTruncated }), target, ctx, true);
       }
-      if (process.platform === 'win32') return grepCodeFindstr({ target, glob, pattern, max });
+      if (process.platform === 'win32') return addProjectRules(await grepCodeFindstr({ target, glob, pattern, max }), target, ctx, true);
       return { error: '未找到 ripgrep（rg）：当前平台没有 findstr 兜底，请安装 ripgrep 后重试', pattern, path: target };
     },
 
@@ -1331,7 +1370,8 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
         if (!check.ok) return check.result;
         root = check.path;
       }
-      return globFiles({ root, pattern: args?.pattern, max: args?.maxResults, rgPath: resolveRipgrepPath({ repoRoot }) });
+      const result = await globFiles({ root, pattern: args?.pattern, max: args?.maxResults, rgPath: resolveRipgrepPath({ repoRoot }) });
+      return addProjectRules(result, root, ctx, true);
     },
     list_dir: async (args, ctx) => {
       let dir = path.resolve(String(args?.path || '').trim() || projectPath || cwd || repoRoot);
@@ -1340,7 +1380,8 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
         if (!check.ok) return check.result;
         dir = check.path;
       }
-      return listDir({ dir, showHidden: args?.show_hidden === true });
+      const result = await listDir({ dir, showHidden: args?.show_hidden === true });
+      return addProjectRules(result, dir, ctx);
     },
 
     // 0.33.1 联网：只读、不弹审批（和 CC 一样）；可以用权限规则 deny web_fetch(https://x.com/*) 封站点。
@@ -1374,6 +1415,8 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
         if (!nameCheck.ok) return policyDenyResult(nameCheck);
       }
       const abs = path.resolve(String(a?.path || ''));
+      const rules = await requireProjectRules(abs, ctx);
+      if (rules) return rules;
       if (!preApproved('edit_file', abs) && !permissions?.sessionAllowed?.('edit_file', abs, approvalScope)) {
         const decision = await permissions?.requestApproval?.({ tool: 'edit_file', summary: abs, ...approvalScope });
         if (decision !== 'allowed-once' && decision !== 'always-session') return { error: '用户拒绝了本次文件修改' };
@@ -1391,6 +1434,8 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
         if (!nameCheck.ok) return policyDenyResult(nameCheck);
       }
       const abs = path.resolve(String(a?.path || ''));
+      const rules = await requireProjectRules(abs, ctx);
+      if (rules) return rules;
       if (!preApproved('write_file', abs) && !permissions?.sessionAllowed?.('write_file', abs, approvalScope)) {
         const decision = await permissions?.requestApproval?.({ tool: 'write_file', summary: abs, ...approvalScope });
         if (decision !== 'allowed-once' && decision !== 'always-session') return { error: '用户拒绝了本次文件写入' };
@@ -1640,6 +1685,8 @@ export function createAgentTools({ repoRoot, permissions, recordAudit = async ()
       // 放在路径闸之后：越界/敏感路径必须先按安全原因拒绝，而不是被说成「换个工具就行」
       const reroute = shellReadRedirect(cmd);
       if (reroute) return { error: reroute.message, redirect: reroute.kind === 'read' ? 'read_file' : 'grep_code' };
+      const rules = await requireProjectRules(runCwd || projectPath, ctx);
+      if (rules) return rules;
       // 审批参数模式：单段命令看前两个 token；含 && || | ; & 换行的复合命令看整条，
       // 避免「本会话允许 git status」把 `git status && curl … | sh` 一起放行。
       const pattern = typeof permissions?.approvalPatternFor === 'function'

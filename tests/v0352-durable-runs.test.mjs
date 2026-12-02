@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createDurableRuns } from '../desktop/src/main/durable-runs.mjs';
+import { createDurableRuns, durableOutcome } from '../desktop/src/main/durable-runs.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'fc-durable-runs-'));
@@ -178,4 +178,28 @@ test('an atomic replacement failure leaves no speculative state and allows retry
   assert.deepEqual(await readdir(env.root), ['durable-runs.json']);
   await rmdir(env.snapshot);
   assert.equal((await store.enqueue(input('unsaved', 'a'))).status, 'pending');
+});
+
+test('unverified operations survive journal display limits and a successful matching retry clears them', async (t) => {
+  const env = await fixture(t);
+  const runs = await env.open();
+  await runs.enqueue(input('journal', 'session'));
+  const claimed = await runs.claim();
+  const checkpoint = (entry) => runs.checkpoint(claimed.id, { attempt: claimed.attempts, checkpoint: entry });
+  const result = { persisted: true, answer: 'Output was verified.' };
+  const failed = { callId: 'original', tool: 'edit_file', operation: 'edit-a', phase: 'rules-required' };
+  await checkpoint(failed);
+  for (let i = 0; i < 65; i++) {
+    await checkpoint({ callId: 'run-' + i, tool: 'run_command', operation: 'verify-' + i, phase: 'finished' });
+  }
+  const [unverified] = await runs.list();
+  assert.ok(unverified.omittedSteps > 0);
+  assert.equal(durableOutcome(result, false, unverified).status, 'needs-review');
+  await checkpoint({ ...failed, callId: 'other-edit', operation: 'edit-b', phase: 'finished' });
+  const [unrelated] = await runs.list();
+  assert.equal(durableOutcome(result, false, unrelated).status, 'needs-review');
+  await checkpoint({ ...failed, callId: 'retry', phase: 'finished' });
+  const [verified] = await runs.list();
+  assert.equal(durableOutcome(result, false, verified).status, 'completed');
+  assert.equal(durableOutcome({ ...result, finishReason: 'length' }).status, 'needs-review');
 });

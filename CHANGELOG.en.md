@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.7] - 2026-12-03
+
+### Fixed
+
+- Project rules survive concurrent saves. Nested AGENTS.md rules apply to their directories, and truncation is disclosed.
+- Durable runs record operation checkpoints and flag empty, partial, and unverified outcomes for review.
+- Tool availability follows the latest user request, including read-only requests and explicit desktop authorization.
+- Shortened tool descriptions and aligned command guidance with runtime behavior.
+
 ## [0.35.6] - 2026-12-02
 
 ### Fixed

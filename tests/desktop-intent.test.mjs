@@ -5,23 +5,44 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { desktopIntent, isDesktopTool } from '../desktop/src/main/desktop-intent.mjs';
+import { analyzeTurnIntent, desktopIntent, isDesktopTool } from '../desktop/src/main/desktop-intent.mjs';
 import { startGateway } from '../scripts/sim/gateway.mjs';
 import { createSimClient } from '../scripts/sim/client.mjs';
 
 const u = (content) => ({ role: 'user', content });
 
-test('desktopIntent：浏览器 / 网页任务不算；明确操控电脑或桌面软件才算；看最近 3 条；CU 会话进行中算', () => {
+test('desktopIntent：浏览器 / 网页任务不算；明确操控电脑或桌面软件才算；延续需当前操控会话和上一次明确授权', () => {
   for (const s of ['打开reddit，我登录', '帮我在浏览器里搜一下', '截个网页的图看看样式', '这个页面在小屏幕上乱了', '打开小红书发个帖子', 'take a screenshot of the page'])
     assert.equal(desktopIntent([u(s)]).allowed, false, s);
   for (const s of ['帮我操控电脑打开微信', '在 Word 里把标题加粗', '用 excel 打开这个表', '截个屏看看我桌面', '/computer-use 打开记事本', '帮我操作一下桌面软件'])
     assert.equal(desktopIntent([u(s)]).allowed, true, s);
-  // 最近 3 条用户消息内提过就算（「继续」类跟进）
-  assert.equal(desktopIntent([u('帮我操控电脑打开微信'), u('继续')]).allowed, true);
+  assert.equal(desktopIntent([u('帮我操控电脑打开微信'), u('继续')]).allowed, false);
+  assert.equal(desktopIntent([u('帮我操控电脑打开微信'), u('继续')], { cuActive: true }).allowed, true);
   assert.equal(desktopIntent([u('帮我操控电脑打开微信'), u('a'), u('b'), u('c')]).allowed, false);
-  assert.equal(desktopIntent([u('继续')], { cuActive: true }).allowed, true);
+  assert.equal(desktopIntent([u('继续')], { cuActive: true }).allowed, false);
   assert.equal(desktopIntent([u([{ type: 'text', text: '在微信里发消息' }])]).allowed, true, '多段 content');
   assert.ok(isDesktopTool('computer_action') && !isDesktopTool('browser_screenshot'));
+});
+
+test('turn intent uses the requested action and latest human constraints', () => {
+  for (const prompt of ['把测试报告里的标题改一下', '不用体检，只写 AGENTS.md', '解释 audit_project 怎么运行']) {
+    assert.equal(analyzeTurnIntent([u(prompt)]).repositoryAudit, false, prompt);
+  }
+  for (const prompt of ['给当前仓库做一次审计', '请审计该项目代码', 'Please audit this repository']) {
+    assert.equal(analyzeTurnIntent([u(prompt)]).repositoryAudit, true, prompt);
+  }
+  for (const prompt of ['只解释 Excel 公式，别操作电脑', '打开网页看看文档', '解释“用 Excel 打开这个表”', '不要操作电脑']) {
+    assert.equal(desktopIntent([u('帮我操控电脑打开微信'), u(prompt)], { cuActive: true }).allowed, false, prompt);
+  }
+  for (const prompt of ['解释这句话：“操作电脑”', 'How do I open Word?', "What does 'open Word' mean?", '怎样打开 Word？', '别打开微信', "don't open Word"]) {
+    assert.equal(desktopIntent([u(prompt)]).allowed, false, prompt);
+  }
+  assert.equal(analyzeTurnIntent([u('What does "audit this repo" mean?')]).repositoryAudit, false);
+  assert.equal(analyzeTurnIntent([u("What does 'audit this repo' mean?")]).repositoryAudit, false);
+  assert.equal(analyzeTurnIntent([u('把这个文件改掉，不要操作电脑')]).readOnly, false);
+  assert.equal(analyzeTurnIntent([u('先看一下再修改')]).readOnly, false);
+  assert.equal(analyzeTurnIntent([u('先别动，告诉我哪里有问题')]).readOnly, true);
+  assert.equal(desktopIntent([{ ...u('打开 Excel'), source: 'scheduled-wakeup' }], { cuActive: true }).allowed, false);
 });
 
 test('全链路：没要求操控电脑 → schema 没有 computer_*、硬调被拒；ESC 只停桌面操控、回合照常完成、另一个会话不受影响', async () => {

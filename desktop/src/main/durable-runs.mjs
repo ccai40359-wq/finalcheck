@@ -7,6 +7,8 @@ const TERMINAL = new Set(['completed', 'cancelled', 'needs-review']);
 const STATUSES = new Set(['pending', 'running', ...TERMINAL]);
 const INTERRUPTED = 'Interrupted after claim. Execution may have had side effects.';
 const CHECKPOINT_BYTES = 4_096;
+const MAX_STEPS = 64;
+const MAX_UNVERIFIED = 512;
 const RESULT_BYTES = 16_384;
 
 function nonempty(value) {
@@ -17,6 +19,21 @@ function validInput({ id, sessionId, prompt, kind, notBefore, projectPath, label
   return nonempty(id) && nonempty(sessionId) && nonempty(prompt) && nonempty(kind)
     && Number.isFinite(notBefore) && (projectPath === null || typeof projectPath === 'string')
     && [label, timerId, parentRunId].every((value) => value == null || typeof value === 'string');
+}
+
+export function durableOutcome(result, aborted = false, journal) {
+  if (result?.cancelled || aborted) return { status: 'cancelled' };
+  const error = result?.error
+    || (result?.emptyReply && '模型未返回有效回复')
+    || ((result?.incompleteReply || result?.finishReason === 'length') && '模型回复不完整')
+    || (result?.budgetStop && '回合用完执行预算')
+    || (result?.reportLintOk === false && '验收报告未通过')
+    || (result?.unfinishedVerification && '仍有未完成的验证')
+    || (result?.missingExecution && '任务需要修改文件，但未记录到成功的执行')
+    || ((journal?.unverified?.length || journal?.unverifiedOverflow) && '最近一次执行未成功，请检查工具和验证记录')
+    || ((!result?.persisted || !nonempty(result?.answer) || result?.interrupted || result?.deadlineHit)
+      && '回合中断或结果未保存，请核对会话记录');
+  return error ? { status: 'needs-review', error } : { status: 'completed' };
 }
 
 function boundedResult(result) {
@@ -137,7 +154,7 @@ export async function createDurableRuns({ getDataRoot, now = Date.now }) {
       const index = runs.findIndex((run) => run.id === id);
       const current = runs[index];
       if (current?.status !== 'running' || (attempt !== undefined && current.attempts !== attempt)) return null;
-      return replace(index, { ...current, ...patch(now()) });
+      return replace(index, { ...current, ...patch(now(), current) });
     });
   }
 
@@ -192,14 +209,30 @@ export async function createDurableRuns({ getDataRoot, now = Date.now }) {
         if (index === -1) return null;
         const run = runs[index];
         return replace(index, {
-          ...run, status: 'running', attempts: run.attempts + 1, checkpoint: undefined, updatedAt: startedAt,
+          ...run, status: 'running', attempts: run.attempts + 1, checkpoint: undefined, steps: undefined, omittedSteps: undefined, unverified: undefined, unverifiedOverflow: undefined, verifiedWrite: undefined, updatedAt: startedAt,
         });
       });
     },
 
     checkpoint(id, { attempt, checkpoint }) {
       if (!Number.isSafeInteger(attempt) || attempt < 1) return Promise.reject(new TypeError('Invalid run attempt'));
-      return updateRunning(id, attempt, (updatedAt) => ({ checkpoint: compactCheckpoint(checkpoint), updatedAt }));
+      return updateRunning(id, attempt, (updatedAt, run) => {
+        const entry = compactCheckpoint(checkpoint);
+        if (!entry.callId) return { checkpoint: entry, updatedAt };
+        const steps = (run.steps || []).filter((step) => step.callId !== entry.callId);
+        steps.push({ ...entry, at: updatedAt });
+        const unverified = new Set(run.unverified || []);
+        if (entry.operation && entry.phase === 'finished') unverified.delete(entry.operation);
+        else if (entry.operation) unverified.add(entry.operation);
+        const unverifiedOverflow = run.unverifiedOverflow || unverified.size > MAX_UNVERIFIED;
+        const overflow = Math.max(0, steps.length - MAX_STEPS);
+        return {
+          checkpoint: entry, steps: steps.slice(-MAX_STEPS), updatedAt,
+          omittedSteps: (run.omittedSteps || 0) + overflow,
+          unverified: [...unverified].slice(0, MAX_UNVERIFIED), unverifiedOverflow,
+          verifiedWrite: run.verifiedWrite || (entry.phase === 'finished' && ['write_file', 'edit_file', 'run_command'].includes(entry.tool))
+        };
+      });
     },
 
     finish(id, { status, result, attempt }) {

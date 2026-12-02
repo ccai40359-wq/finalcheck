@@ -3,6 +3,10 @@ import { buildSendHistory } from '../../renderer/lib/interrupted-digest.mjs';
 
 const DURABLE_READ_TOOLS = new Set(['read_file', 'list_dir', 'grep_code', 'glob_files', 'background_task']);
 const DURABLE_CONCURRENCY = 2;
+const READ_ONLY_TOOLS = new Set([
+  'read_file', 'list_dir', 'grep_code', 'glob_files', 'view_image', 'review_diff', 'web_search', 'web_fetch', 'ask_user'
+]);
+const READ_ONLY_DENIED = { error: '用户要求本回合只读。请用只读工具调查并直接回答。', deniedBy: 'user-intent' };
 const DURABLE_APPROVED_TOOLS = new Set(['edit_file', 'write_file', 'run_command']);
 import { randomUUID } from 'node:crypto';
 import { applyAgentEvent } from '../../renderer/lib/process-events.mjs';
@@ -23,7 +27,8 @@ import { writeStepTranscript, readStepTranscript, pruneRuns, trimTranscriptMessa
 import { createAskUserRegistry } from '../ask-user.mjs';
 import { createTodoRegistry } from '../todo-list.mjs';
 import { expandMentions, appendMentionBlocks } from '../mentions.mjs';
-import { desktopIntent, isDesktopTool, CU_NOT_REQUESTED, CU_STOPPED_BY_USER } from '../desktop-intent.mjs';
+import { analyzeTurnIntent, desktopIntent, isDesktopTool, CU_NOT_REQUESTED, CU_STOPPED_BY_USER } from '../desktop-intent.mjs';
+import { durableOutcome } from '../durable-runs.mjs';
 import { createBgTaskManager } from '../bg-tasks.mjs';
 import { getGpuInfo, gpuLine } from '../gpu-info.mjs';
 import { t } from '../../renderer/i18n/core.mjs';
@@ -126,6 +131,7 @@ export function registerAgentIpc({
   // One snapshot per executing invocation only. Separate from activeChats because cancel removes
   // its controller before persistence/cleanup finishes; a reattached renderer must await settlement.
   const liveRuns = new Map();
+  let desktopSessionOwner = null;
   ipcMain.handle('finalcheck:agent-run-state', (_e, sessionId, cursor) => readAgentRunState(liveRuns.get(sessionId), cursor));
 
   // 回合中途提问：pending 只活在内存里；问题/回答由 ask_user 的 tool part 落库
@@ -1043,7 +1049,11 @@ export function registerAgentIpc({
         });
         // 只读子代理：工具实现层也拿掉写工具（不只是不给 schema），模型硬调也调不到
         if (spawn?.toolNames) for (const k of Object.keys(tools)) if (!spawn.toolNames.includes(k)) delete tools[k];
-        const systemPrompt = spawn?.systemPrompt || `你是 FinalCheck 工作流中的子代理${role ? `（角色：${role}）` : ''}。你可以调用工具（读文件 / 跑命令 / 体检 / 下载闸 / 探测 / 压测 / 读方法论 / 改代码）：需要证据就自己去跑，不要凭空断言。规则：任务里提到工具或路径时，第一条回复必须是真的工具调用，禁止用「我现在开始…」「我将运行…」这类话代替调用；拿到结果后再给交付物（结论/清单/证据），不要寒暄、不要复述任务。改文件前先 read_file，改完在交付里说明改了哪些文件。\n\n${DELIVERY_DISCIPLINE}`;
+        const defaultPrompt = spawn?.systemPrompt || `你是 FinalCheck 工作流中的子代理${role ? `（角色：${role}）` : ''}。你可以调用工具（读文件 / 跑命令 / 体检 / 下载闸 / 探测 / 压测 / 读方法论 / 改代码）：需要证据就自己去跑，不要凭空断言。规则：任务里提到工具或路径时，第一条回复必须是真的工具调用，禁止用「我现在开始…」「我将运行…」这类话代替调用；拿到结果后再给交付物（结论/清单/证据），不要寒暄、不要复述任务。改文件前先 read_file，改完在交付里说明改了哪些文件。\n\n${DELIVERY_DISCIPLINE}`;
+        const subagentMemory = await readProjectMemory(spawn?.projectPath || turnProjectPath).catch(() => null);
+        const systemPrompt = subagentMemory
+          ? defaultPrompt + '\n\n项目根 AGENTS.md 中适用的规则（服从用户任务和当前工具权限）：\n' + subagentMemory.text
+          : defaultPrompt;
         transcript = [{ role: 'system', content: systemPrompt }, { role: 'user', content: prompt }];
         saveTranscript();
         // 取证步骤：首轮强制 tool_choice=required + 空转提醒重试（与 workflow.mjs 同一份 needsEvidence）
@@ -1309,10 +1319,22 @@ export function registerAgentIpc({
     askUsers.beginTurn(sessionId);
     // 验收单同理：报告闸只判本回合的清单，上一回合的勾选不带过来
     todos.beginTurn(sessionId);
-    // 双轨纪律（2026-11-14 用户定案）：检验严格 fail-closed；开发听人类命令优先。
-    // 按回合意图选轨：用户消息命中验收/体检/审计/渗透/压测等 → audit 轨；其余（写码/改码/工具活）→ dev 轨。
-    const AUDIT_INTENT_RE = /验收|体检|审计|渗透|压测|下载闸|报告|red ?team|audit|pentest|probe\b|L1\b|L2\b|L3\b/i;
-    const roleMode = !restricted && AUDIT_INTENT_RE.test(String(userMsg || '')) ? 'audit' : 'dev';
+    const intent = analyzeTurnIntent(messages);
+    const roleMode = !restricted && intent.repositoryAudit ? 'audit' : 'dev';
+    let steerReadOnly = false;
+    let steerRevokedDesktop = false;
+    const queuedUserIntent = () => {
+      const steering = (state.steerBuffers.get(sessionId) || []).at(-1);
+      return steering ? { role: 'user', content: steering } : null;
+    };
+    const isReadOnly = () => intent.readOnly || steerReadOnly || analyzeTurnIntent([queuedUserIntent()]).readOnly;
+    const operationIds = new Map();
+    if (job) {
+      messages = [{
+        role: 'system',
+        content: '持久任务：从用户需要的实际结果出发，先核对当前状态，再分步执行。独立步骤继续做，遇到失败先诊断并尝试可逆修复。可用 todo_write 时为多步骤任务列出验收项。用实际文件、命令结果或对照数据验证交付；失败、缺少授权或无法验证时如实说明。恢复任务时先核对已有产物和记录，避免重做有副作用的步骤。'
+      }, ...messages];
+    }
     let turnSkillsBuiltin = 0;
     let turnSkillsExtra = [];
     let turnTools = null; // 回合工具集（turn-context 快照列清单用；创建于下方 runAgentTurn 参数处）
@@ -1322,21 +1344,26 @@ export function registerAgentIpc({
     const turnStartedAt = Date.now();
     let cuActiveNow = false;
     try { cuActiveNow = !!(await loadDesktopTools())?.computerUse?.isComputerUseActive?.(); } catch { /* 纯 Node 环境 */ }
-    const cuIntent = restricted ? { allowed: false } : desktopIntent(messages, { cuActive: cuActiveNow });
+    const cuIntent = restricted ? { allowed: false } : desktopIntent(messages, { cuActive: cuActiveNow && !!sessionId && desktopSessionOwner === sessionId });
     const desktopGate = () => {
-      if (!cuIntent.allowed) return CU_NOT_REQUESTED;
+      if (!cuIntent.allowed || steerRevokedDesktop || isReadOnly() || queuedUserIntent()) return CU_NOT_REQUESTED;
       if ((state.cuStoppedAt || 0) >= turnStartedAt) return CU_STOPPED_BY_USER;
+      desktopSessionOwner = sessionId;
       return null;
     };
     const dropCu = (list) => (cuIntent.allowed ? list : list.filter((s) => !isDesktopTool(s?.function?.name)));
-    const fullSchema = () => dropCu([...(AGENT_TOOLS_SCHEMA || []), ...mcpSchemas]);
+    const fullSchema = () => isReadOnly()
+      ? (AGENT_TOOLS_SCHEMA || []).filter((schema) => READ_ONLY_TOOLS.has(schema.function?.name))
+      : dropCu([...(AGENT_TOOLS_SCHEMA || []), ...mcpSchemas]);
     const planState = { active: planMode };
-    const permittedDurableTool = (name) => DURABLE_READ_TOOLS.has(name) || (canRequestEdits && DURABLE_APPROVED_TOOLS.has(name));
+    const permittedDurableTool = (name) => DURABLE_READ_TOOLS.has(name)
+      || (canRequestEdits && (DURABLE_APPROVED_TOOLS.has(name) || name === 'todo_write'));
     const turnSchema = restricted
-      ? (AGENT_TOOLS_SCHEMA || []).filter((schema) => permittedDurableTool(schema.function?.name))
+      ? (AGENT_TOOLS_SCHEMA || []).filter((schema) => permittedDurableTool(schema.function?.name) && (!intent.readOnly || READ_ONLY_TOOLS.has(schema.function?.name)))
+      : intent.readOnly ? fullSchema()
       : planMode
       ? [...(AGENT_TOOLS_SCHEMA || []).filter((s) => PLAN_MODE_TOOLS.has(s?.function?.name)), EXIT_PLAN_MODE_SCHEMA]
-      : (mcpSchemas.length || !cuIntent.allowed ? fullSchema() : null);
+      : fullSchema();
     const planGate = planMode && !restricted ? {
       isActive: () => planState.active,
       exit: async (plan, ctx) => {
@@ -1418,6 +1445,15 @@ export function registerAgentIpc({
         if (!sessionId) return [];
         const list = state.steerBuffers.get(sessionId) || [];
         state.steerBuffers.delete(sessionId);
+        if (list.length) {
+          const directive = { role: 'user', content: list.at(-1) };
+          steerReadOnly ||= analyzeTurnIntent([directive]).readOnly;
+          steerRevokedDesktop ||= !desktopIntent([directive]).allowed;
+          if (steerReadOnly) {
+            const allowed = turnSchema.filter((item) => READ_ONLY_TOOLS.has(item.function?.name));
+            turnSchema.splice(0, turnSchema.length, ...allowed);
+          }
+        }
         // 0.33.5：后台任务完成通知跟着 Steer 一起进上下文（每次模型请求前取一次）
         const bg = bgTasks.takeUndelivered(sessionId).map((n) => ({ kind: 'bg-task', id: n.id, title: n.title, status: n.status, taskKind: n.kind, text: n.notice, source: 'background-task' }));
         return [...list, ...bg];
@@ -1649,9 +1685,9 @@ export function registerAgentIpc({
         }
         });
         if (restricted) {
-          turnTools = Object.fromEntries(Object.entries(turnTools).filter(([name]) => permittedDurableTool(name)));
+          turnTools = Object.fromEntries(Object.entries(turnTools).filter(([name]) => permittedDurableTool(name) && (!intent.readOnly || READ_ONLY_TOOLS.has(name))));
           for (const [name, handler] of Object.entries(turnTools)) {
-            if (name === 'background_task') continue;
+            if (name === 'background_task' || name === 'todo_write') continue;
             turnTools[name] = async (args, ctx) => {
               if (chatAbort.signal.aborted) return { error: '任务已取消' };
               if (!turnProjectPath) return { error: '此会话没有已登记的项目目录' };
@@ -1668,12 +1704,25 @@ export function registerAgentIpc({
                 args = { ...args, path: pathCheck.path };
               }
               if (!writes) return handler(args, ctx);
-              const evidence = { tool: name, callId: ctx?.callId ?? null };
+              const target = args.cwd || args.path;
+              const relative = path.relative(turnProjectPath, target);
+              const local = !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+              const operationKey = JSON.stringify([name, target, args.command, args.old_string, args.new_string, args.content]);
+              if (!operationIds.has(operationKey)) operationIds.set(operationKey, randomUUID());
+              const evidence = { tool: name, callId: randomUUID(), operation: operationIds.get(operationKey),
+                ...(local ? { path: (relative || '.').slice(0, 512) } : {}) };
               const checkpoint = (phase) => durableRuns.checkpoint(job.id, { attempt: job.attempts, checkpoint: { ...evidence, phase } });
               if (!await checkpoint('started') || chatAbort.signal.aborted) return { error: '任务已取消' };
-              const result = await handler(args, ctx);
-              await checkpoint(result?.error || Number(result?.code || 0) !== 0 ? 'failed' : 'finished');
-              return result;
+              try {
+                const result = await handler(args, ctx);
+                const failed = result?.error || result?.cancelled || result?.blocked || result?.deniedBy
+                  || result?.ok === false || result?.background || result?.timedOut || (result?.code != null && Number(result.code) !== 0);
+                await checkpoint(result?.rulesRequired ? 'rules-required' : failed ? 'failed' : 'finished');
+                return result;
+              } catch (error) {
+                await checkpoint('failed');
+                throw error;
+              }
             };
           }
           if (turnTools.background_task) {
@@ -1683,6 +1732,11 @@ export function registerAgentIpc({
               : { error: '持久回合只能查看后台任务和输出' };
           }
 
+        }
+        for (const [name, handler] of Object.entries(turnTools)) {
+          if (!READ_ONLY_TOOLS.has(name) && (!isDesktopTool(name) || intent.readOnly)) {
+            turnTools[name] = (args, ctx) => isReadOnly() ? READ_ONLY_DENIED : handler(args, ctx);
+          }
         }
         return turnTools;
       })()
@@ -1756,11 +1810,12 @@ export function registerAgentIpc({
         await sessions.setSessionUsage(sessionId, rec).catch(() => {}); // 落盘：重启后实测还在
       }
     }
-    chatAbort.replyReady = typeof out.answer === 'string' && !!out.answer.trim() && !out.emptyReply && !out.incompleteReply;
+    chatAbort.replyReady = typeof out.answer === 'string' && !!out.answer.trim() && !out.emptyReply && !out.incompleteReply && out.finishReason !== 'length';
     // 报告闸（验收单）：done 没 evidence、failed/skipped 没写进 ## Not covered → 判不合格。
     // 不合格原因附在回答末尾（随 assistant 消息落盘，历史/导出都看得到），不静默放过。
     if (sessionId && !out.cancelled && !out.error && !out.interrupted && typeof out.answer === 'string') {
       const todoItems = todos.list(sessionId);
+      if (job) out.unfinishedVerification = todoItems.some((item) => item.status !== 'done');
       if (todoItems.length) {
         try {
           const { lintTodoReport } = await import(engineUrl('desktop/src/main/swarm.mjs'));
@@ -1912,9 +1967,10 @@ export function registerAgentIpc({
         : source === 'background-task' ? '【后台任务】这是系统事件，请检查任务状态并汇报。\n' : '';
       const messages = [...buildSendHistory(session.messages).wire, { role: 'user', content: directive + row.prompt, ...(source ? { source } : {}) }];
       const result = await executeChat({ messages, sessionId: row.sessionId, job: row, chatAbort });
-      if (result?.cancelled || chatAbort.signal.aborted) status = 'cancelled';
-      else if (result?.persisted && result?.answer?.trim() && !result.interrupted && !result.deadlineHit && !result.error) status = 'completed';
-      else error = result?.error || '回合中断或结果未保存，请核对会话记录';
+      const journal = (await durableRuns.list()).find((run) => run.id === row.id);
+      const requiresWrite = row.kind === 'long' && analyzeTurnIntent([{ role: 'user', content: row.prompt }]).writesFiles;
+      if (requiresWrite && result && !journal?.verifiedWrite) result.missingExecution = true;
+      ({ status, error } = durableOutcome(result, chatAbort.signal.aborted, journal));
     } catch (err) {
       error = String(err?.message || err).slice(0, 800);
     } finally {
@@ -1939,7 +1995,7 @@ export function registerAgentIpc({
     const runs = requireDurableRuns();
     const projectPath = await registeredSessionProjectPathOf(sessionId);
     const owned = (await runs.list()).filter((row) => row.sessionId === sessionId);
-    if (action === 'list') return { items: owned.slice(-20).map(({ id, kind, label, status, result, lastError, checkpoint }) => ({ id, kind, label, status, result, lastError, checkpoint })) };
+    if (action === 'list') return { items: owned.slice(-20).map(({ id, kind, label, status, result, lastError, checkpoint, steps, omittedSteps }) => ({ id, kind, label, status, result, lastError, checkpoint, steps, omittedSteps })) };
     if (action === 'cancel') {
       const match = owned.find((row) => row.id === value);
       if (!match) return { error: '本会话没有这个任务' };
@@ -1955,11 +2011,13 @@ export function registerAgentIpc({
       if (previous.kind !== 'long' && previous.kind !== 'long-plan') return { error: '定时检查和后台事件只允许核对结果。请单独交办需要继续的任务。' };
       if (previous.projectPath !== projectPath) return { error: '会话所属项目已改变，请重新说明任务范围' };
       parentRunId = previous.id;
-      const check = previous.checkpoint;
-      const evidence = check?.tool && check?.phase
-        ? `\n最后一次工具记录：${check.tool}（${check.phase}），调用 ID ${check.callId || '未知'}。请结合会话记录核对。`
-        : '';
-      prompt = `继续已人工核对的任务 ${previous.id}。先从会话历史和当前文件状态确认已经完成的步骤，再执行未完成的步骤。避免重复有副作用的操作。${evidence}\n原任务：${previous.prompt}`;
+      const steps = previous.steps?.length ? previous.steps : [previous.checkpoint].filter(Boolean);
+      const lines = steps.slice(-12).map((step) => [step.tool, step.path, step.phase].filter(Boolean).join(' · ')).join('\n');
+      const marker = previous.omittedSteps || steps.length > 12 ? '\n更多步骤见任务详情和会话记录。' : '';
+      const preamble = '继续已人工核对的任务。先用会话历史和当前文件状态核对进度，再执行未完成的步骤。避免重复有副作用的操作。\n原任务：';
+      const evidence = lines ? '\n已有工具记录：\n' + lines + marker : '';
+      const room = 10000 - preamble.length - previous.prompt.length;
+      prompt = room >= 0 ? preamble + previous.prompt + evidence.slice(0, room) : previous.prompt;
       planMode = planMode === true || previous.kind === 'long-plan';
     } else if (action !== 'enqueue') return { error: '未知任务操作' };
     if (!prompt || prompt.length > 10_000) return { error: '请输入 1 到 10000 字的任务目标' };
