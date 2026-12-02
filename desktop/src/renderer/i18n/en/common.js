@@ -8,6 +8,8 @@ export const EN_COMMON = {
   '继续': 'Continue',
   '复制': 'Copy',
   '已复制': 'Copied',
+  '复制代码': 'Copy code',
+  '复制失败': 'Copy failed',
   '加载中…': 'Loading…',
   '加载中': 'Loading',
   '运行中': 'Running',

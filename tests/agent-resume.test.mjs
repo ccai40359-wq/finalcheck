@@ -99,6 +99,24 @@ test('cancel removes the active controller but retains stopping snapshot until p
   assert.equal(h.call('agent-run-state', s.id), null);
   assert.equal((await sessions.loadSession(s.id)).messages.at(-1).interrupted, true);
   assert.deepEqual(h.packets.filter((p) => p.ev?.kind === 'run-settled').map((p) => [p.runId, p.ev.outcome]), [[originalRunId, 'stopped']]);
+  assert.equal(h.marks.length, 0);
+});
+
+test('deadline, error and synthetic or empty replies settle without attention', async () => {
+  const h = harness();
+  const cases = [
+    { answer: 'partial', deadlineHit: true, interrupted: true },
+    { answer: 'partial', error: 'gateway failed' },
+    { answer: '(空回复)', emptyReply: true },
+    { answer: 'partial with watchdog notice', incompleteReply: true },
+    { answer: ' \n ' }
+  ];
+  for (const result of cases) {
+    globalThis.__fcResumeEngine = async () => ({ ...result, trace: [] });
+    const s = await sessions.newSession('silent settlement');
+    await h.call('agent-chat', [{ role: 'user', content: 'check' }], [], s.id);
+  }
+  assert.equal(h.marks.length, 0);
 });
 
 test('snapshot without a running main invocation is absent; malformed/older snapshots cannot attach', () => {

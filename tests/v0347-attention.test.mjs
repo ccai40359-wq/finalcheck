@@ -138,9 +138,26 @@ test('native attention keeps the logo stable, clears on inside press and preserv
   await tick();
   assert.equal(played.length, 3);
 
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now + 1000);
+  markAttention(win, 'question');
+  clock.mock.restore();
+  await tick();
+  assert.equal(played.length, 4);
+  assert.equal(played[3].name, 'SystemAsterisk');
+  played[3].finish(null, 0);
+  await tick();
+  assert.equal(played.length, 5);
+  assert.match(played[4].name, /bubble-pop\.wav$/);
+  assert.equal(played[4].flags, 0x20002);
+  played[4].finish(null, 1);
+  await tick();
+  assert.equal(played.length, 5);
+
+  const activeQuestion = overlays.at(-1);
   overlayFails = true;
   inputHandlers.clearAttention(win);
-  assert.equal(overlays.at(-1), red);
+  assert.equal(overlays.at(-1), activeQuestion);
   overlayFails = false;
   inputHandlers.clearAttention(win);
   assert.deepEqual(overlays.at(-1), cleared);

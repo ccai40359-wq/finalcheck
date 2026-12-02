@@ -13,7 +13,7 @@ import { withModelDividers } from '../lib/model-switch.mjs';
 import { ProcessTimeline, WorkingStatus } from '../chat/ProcessTimeline.jsx';
 import { TraceBlock, WorkflowLiveCard } from '../chat/TraceCards.jsx';
 import { ArtifactChips, collectArtifacts } from '../chat/ArtifactPanel.jsx';
-import { renderMarkdown } from '../chat/md.jsx';
+import { AssistantMarkdown } from '../chat/md.jsx';
 import { IconChevron, IconCopy, IconEdit, IconRewind } from './Icons.jsx';
 import AskUserCard from './AskUserCard.jsx';
 import CompactionStatus from './CompactionStatus.jsx';
@@ -375,7 +375,7 @@ function MessageList({
               )}
               {/* 0.33.7：回答过的提问收成一行，放在正文上面（它发生在回复之前） */}
               {!m.streaming && m.trace?.length > 0 && <TraceBlock trace={m.trace} only="ask" />}
-              {m.content && <div className="md text-sm" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />}
+              {m.content && <AssistantMarkdown text={m.content} />}
               {m.streaming && (
                 m.startedAt
                   ? <WorkingStatus startedAt={m.startedAt} label={m.activityLabel} tone={m.activityTone || 'activity'} className="mt-2" />

@@ -2825,7 +2825,7 @@ export async function runAgentTurn({ config, messages, confirmedHosts = [], onTo
       if (finalGraceMs && fsilenceHit && !signal?.aborted) return graceExpired(partial);
       const abortLabel = fsilenceHit ? t('网关静默 {s}s 无任何响应', { s: silenceSec(SILENCE_MS) }) : t('收尾请求超时（{s}s）', { s: watchdogSec(FINALIZE_WATCHDOG_MS) });
       onEvent?.({ kind: 'turn-end', ms: workedMs(), interrupted: true });
-      return await runStopHook({ answer: (partial ? partial + '\n\n' : '') + t('[{reason}，以上为已输出部分；本轮工具证据仍保留]', { reason: abortLabel }), reasoning: reasoningAll, trace, workedMs: workedMs(), usage: lastUsage || undefined, usageTotal, finishReason: lastFinishReason, warnings, roundsUsed: turnsUsed, ...(budgetStop ? { budgetStop } : {}) });
+      return await runStopHook({ answer: (partial ? partial + '\n\n' : '') + t('[{reason}，以上为已输出部分；本轮工具证据仍保留]', { reason: abortLabel }), incompleteReply: true, reasoning: reasoningAll, trace, workedMs: workedMs(), usage: lastUsage || undefined, usageTotal, finishReason: lastFinishReason, warnings, roundsUsed: turnsUsed, ...(budgetStop ? { budgetStop } : {}) });
     }
     // 收尾请求自己也可能复读/想太久（2026-11-20）：以前只判 fin.aborted，熔断时 aborted 为假，
     // partial 被当成正常回答交付，用户看到半截复读却以为成功了。
@@ -2838,7 +2838,7 @@ export async function runAgentTurn({ config, messages, confirmedHosts = [], onTo
     const names = [...new Set(trace.map((tr) => tr.tool))].join('、') || t('（无）');
     const answer = fin.content || t('{stop}，本轮调用工具：{tools}。可以点「继续」让我接着做。', { stop: stopDesc, tools: names });
     onEvent?.({ kind: 'turn-end', ms: workedMs() });
-    return await runStopHook({ answer, reasoning: reasoningAll, trace, workedMs: workedMs(), usage: lastUsage || undefined, usageTotal, finishReason: lastFinishReason, warnings, roundsUsed: turnsUsed, ...(budgetStop ? { budgetStop } : {}) });
+    return await runStopHook({ answer, ...(!fin.content?.trim() ? { emptyReply: true } : {}), reasoning: reasoningAll, trace, workedMs: workedMs(), usage: lastUsage || undefined, usageTotal, finishReason: lastFinishReason, warnings, roundsUsed: turnsUsed, ...(budgetStop ? { budgetStop } : {}) });
   } catch (e) {
     onEvent?.({ kind: 'turn-end', ms: workedMs(), error: true });
     if (signal?.aborted) return { cancelled: true, interrupted: true, partialContent: '', answer: '', reasoning: reasoningAll, trace, workedMs: workedMs(), roundsUsed: turnsUsed, usage: lastUsage || undefined };

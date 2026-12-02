@@ -109,7 +109,10 @@ export function markAttention(win, kind = 'question', description = '', opts = {
     if (now - lastQuestionAt < 900) return marked;
     lastQuestionAt = now;
   }
-  soundQueue = soundQueue.then(() => playNativeSound(question)).catch(() => {});
+  soundQueue = soundQueue.then(async () => {
+    const played = await playNativeSound(question);
+    if (question && !played) await playNativeSound(false);
+  }).catch(() => {});
   return marked;
 }
 

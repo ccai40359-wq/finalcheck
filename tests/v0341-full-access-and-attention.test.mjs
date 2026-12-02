@@ -159,7 +159,7 @@ test('0.34.1 ③: 提问与回合结束两处都接了提醒', () => {
   const askIdx = src.indexOf("w.webContents.send('finalcheck:ask-user'");
   assert.ok(askIdx > 0, '必须存在 ask-user 推送');
   assert.match(src.slice(askIdx, askIdx + 400), /markAttention/, '提问时必须点亮任务栏');
-  assert.match(src, /markTaskEnd\(outcome === 'ok'\)/, '回合收尾提醒覆盖正常结束与中断');
+  assert.match(src, /if \(outcome === 'ok' && !chatAbort\.signal\.aborted && chatAbort\.replyReady\) markReplyReady\(\)/, '只有成功交付正文时触发回合收尾提醒');
 });
 
 test('0.34.1 ③: 主窗口和独立浏览器视图接入各自的角标清除事件', () => {

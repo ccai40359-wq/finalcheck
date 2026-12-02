@@ -150,15 +150,13 @@ export function registerAgentIpc({
     try { const w = getWin(); if (w && !w.isDestroyed?.()) w.webContents.send(channel, payload); } catch { /* 窗口重载中 */ }
   };
   const preserveQuestion = () => ({ preserveQuestion: askUsers.pendingCount() > 0 || permissions.pendingApprovalCount() > 0 });
-  function markTaskEnd(completed, background = false) {
-    const label = background ? '后台任务' : '任务';
-    try { attention?.markAttention?.(getWin(), 'done', 'FinalCheck：' + label + (completed ? '已完成' : '已中断'), preserveQuestion()); }
+  function markReplyReady() {
+    try { attention?.markAttention?.(getWin(), 'done', 'FinalCheck：有新回复', preserveQuestion()); }
     catch { /* A notification must not interrupt task cleanup. */ }
   }
   const bgTasks = createBgTaskManager({
     onChange: (sessionId, tasks) => sendToWin('finalcheck:bg-tasks', { sessionId, tasks }),
     onFinish: (task) => {
-      markTaskEnd(task.status === 'done', true);
       if (!liveRuns.has(task.sessionId)) {
         sendToWin('finalcheck:bg-task-done', { sessionId: task.sessionId, id: task.id, title: task.title, status: task.status });
         queueBackground(task.sessionId);
@@ -166,7 +164,6 @@ export function registerAgentIpc({
     },
     // 0.35.1：后台命令打出 [ALERT] 行 → 和完成一样叫醒模型（回合中随 Steer 注入；空闲时界面自动起一轮）
     onAlert: (task) => {
-      try { attention?.markAttention?.(getWin(), 'done', 'FinalCheck：后台任务告警', preserveQuestion()); } catch { /* 忽略 */ }
       if (!liveRuns.has(task.sessionId)) {
         sendToWin('finalcheck:bg-task-done', { sessionId: task.sessionId, id: task.id, title: task.title, status: task.status, alert: true });
         queueBackground(task.sessionId);
@@ -565,7 +562,7 @@ export function registerAgentIpc({
       // runAgentChat returns after its assistant has been persisted. The old invoke Promise
       // disappears on renderer reload; this independent notification closes reattached runs.
       try { getWin()?.webContents.send('finalcheck:agent-event', { sessionId, runId: chatAbort.snapshot.runId, seq: ++chatAbort.snapshot.seq, ev: { kind: 'run-settled', outcome } }); } catch { /* renderer may be reloading */ }
-      if (result?.answer?.trim() || outcome === 'stopped' || outcome === 'deadline') markTaskEnd(outcome === 'ok');
+      if (outcome === 'ok' && !chatAbort.signal.aborted && chatAbort.replyReady) markReplyReady();
       scheduleDurablePump();
       // 0.29.2：回合收尾即退出 CU 模式（遮罩 + 迷你窗恢复）；下一回合用到桌面操作会重新进入
       if (!job) void (async () => { try { (await loadDesktopTools())?.computerUse?.endComputerUseSession?.(); } catch { /* ignore */ } })();
@@ -1759,6 +1756,7 @@ export function registerAgentIpc({
         await sessions.setSessionUsage(sessionId, rec).catch(() => {}); // 落盘：重启后实测还在
       }
     }
+    chatAbort.replyReady = typeof out.answer === 'string' && !!out.answer.trim() && !out.emptyReply && !out.incompleteReply;
     // 报告闸（验收单）：done 没 evidence、failed/skipped 没写进 ## Not covered → 判不合格。
     // 不合格原因附在回答末尾（随 assistant 消息落盘，历史/导出都看得到），不静默放过。
     if (sessionId && !out.cancelled && !out.error && !out.interrupted && typeof out.answer === 'string') {

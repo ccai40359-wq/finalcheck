@@ -539,6 +539,25 @@ textarea:focus-visible, input:focus-visible { outline: none; }
   line-height: 1.65;
   white-space: pre;
 }
+.md-code-block { position: relative; }
+.md-code-block > pre { padding-inline-end: 3em; }
+.md-code-copy {
+  position: absolute;
+  inset-block-start: 0.4em;
+  inset-inline-end: 0.4em;
+  display: grid;
+  place-items: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  border: 1px solid rgb(var(--fc-edge) / 0.8);
+  border-radius: 6px;
+  color: rgb(var(--fc-mute));
+  background: rgb(var(--fc-sunken));
+}
+.md-code-copy:hover,
+.md-code-copy:focus-visible,
+.md-code-copy[data-copied="true"] { color: rgb(var(--fc-ink)); }
+.md-code-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 /* 表格：中性细线 + 浅表头，只画横线（竖线太密像 Excel） */
 .md table {
