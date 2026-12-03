@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.35.9] - 2026-12-03
+
+### Fixed
+
+- Development tasks continue when the model ends a turn with only a statement of its next action. If work stays incomplete, FinalCheck says so.
+
 ## [0.35.8] - 2026-12-03
 
 ### Added

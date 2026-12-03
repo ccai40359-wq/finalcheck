@@ -1390,6 +1390,7 @@ export function registerAgentIpc({
     } : null;
     const out = await runAgentTurn({
       roleMode,
+      retryProgressReplies: () => !restricted && roleMode === 'dev' && !planState.active && !isReadOnly() && !queuedUserIntent(),
       // 0.33.0：有 MCP 工具时把它们接在内置工具后面（内置部分不变 → 前缀缓存照常命中）
       toolsSchema: turnSchema,
       // agent-service 入参形状不变：baseUrl / apiKey / model（取模型列表第一个）

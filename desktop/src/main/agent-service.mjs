@@ -1,3 +1,4 @@
+import { isExecutionProgressReply } from './desktop-intent.mjs';
 // Agent 服务：OpenAI 兼容 /chat/completions + tools 循环（DESKTOP-ACCEPTANCE §5）
 // 安全边界由主进程 assertAllowedTarget 把守，这里只管协议与循环
 import path from 'node:path';
@@ -549,6 +550,7 @@ async function spillResult(toolName, callId, text) {  try {
 
 /* ---------- 空回复补交（nudge）：同一轮最多催两次，第二次强制只输出正文 ---------- */
 const MAX_EMPTY_NUDGES = 2;
+const MAX_PROGRESS_RECOVERIES = 3;
 const EMPTY_NUDGE_DIGEST_ITEMS = 12;
 /* ---------- 复读熔断参数（round8 实测：自检阶段同义复述 20+ 分钟，被 402 才收场） ---------- */
 // 正文 exact-tail 检测（每 400 字查一次）+ 20k 正文帽是老闸；下面补思考流与工具参数流两块盲区
@@ -1690,10 +1692,30 @@ export function appendToolImages(convo, toolResults, { vision } = {}) {
   return true;
 }
 
+
+const PROJECT_PROGRESS_TOOLS = new Set(['read_file', 'list_dir', 'grep_code', 'glob_files', 'write_file', 'edit_file', 'run_command']);
+const REPLAY_SENSITIVE_TOOLS = new Set(['write_file', 'edit_file', 'run_command']);
+const DISPLAY_ARGS = new Set(['label', 'parallel']);
+
+function successfulWork({ tool, result }) {
+  return PROJECT_PROGRESS_TOOLS.has(tool) && !result?.error && !result?.blocked && !result?.cancelled
+    && result?.ok !== false && (result?.code == null || result.code === 0);
+}
+
+function workKey(tool, argsText) {
+  try {
+    const args = JSON.parse(argsText || '{}');
+    const keys = Object.keys(args).filter((key) => tool !== 'run_command' || !DISPLAY_ARGS.has(key)).sort();
+    return JSON.stringify([tool, keys.map((key) => [key, args[key]])]);
+  } catch {
+    return JSON.stringify([tool, argsText]);
+  }
+}
+
 // 一轮 assistant 返回多个 tool_calls 时的调度：
 // 连续 parallel 调用合成一批（限流并发）；遇到 serial 调用先等当前批全部完成，再单独执行它。
 // 参数错误和失败后的同类工具都按原位置闭合，每个 tool_call_id 对应一个结果。
-async function runToolCalls(toolCalls, { tools, onEvent, toolConcurrency, signal = null, onToolLifecycle = null, invalid = [], argsErrorCode = ARGS_INVALID_JSON_CODE }) {
+async function runToolCalls(toolCalls, { tools, onEvent, toolConcurrency, signal = null, onToolLifecycle = null, invalid = [], argsErrorCode = ARGS_INVALID_JSON_CODE, previousActions = null }) {
   const limit = clampToolConcurrency(toolConcurrency);
   const badByIndex = new Map(invalid.map((bad) => [bad.index, bad]));
   const failedByFamily = new Map();
@@ -1715,6 +1737,11 @@ async function runToolCalls(toolCalls, { tools, onEvent, toolConcurrency, signal
       if (family) failedByFamily.set(family, { name, id: tc?.id });
       const notice = buildArgsRepairNotice(bad.name, { truncated, position: bad.position, chars: bad.chars, excerpt: bad.excerpt });
       return skipToolCall(tc, argsErrorCode, notice, { onEvent, onToolLifecycle, detail: toolArgsFailurePayload(bad, { truncated }) });
+    }
+    if (!signal?.aborted && previousActions && REPLAY_SENSITIVE_TOOLS.has(name)
+      && previousActions.has(workKey(name, tc?.function?.arguments))) {
+      const notice = t('此操作在继续前已经成功执行，已跳过重复调用。请核对现状或执行下一步。');
+      return skipToolCall(tc, 'PROGRESS_REPLAY_SKIPPED', notice, { onEvent, onToolLifecycle });
     }
     const result = await runToolCall(tc, tools, onEvent, signal, onToolLifecycle, batchId);
     if (result.stopAutomation) failedByFamily.set(family, { name, id: tc?.id });
@@ -1738,7 +1765,7 @@ async function runToolCalls(toolCalls, { tools, onEvent, toolConcurrency, signal
   return results; // 按原始调用顺序返回，调用方按序回填 convo/trace
 }
 
-export async function runAgentTurn({ config, messages, confirmedHosts = [], onToken, onEvent, onToolLifecycle = null, onUsage = null, tools, toolsSchema = null, systemPrompt: systemPromptOverride = null, roleMode = 'audit', forceFirstToolChoice = false, fetchImpl = fetch, summarize, summarizeRaw = null, compactContext = null, signal, maxTurns = DEFAULT_MAX_TURNS, maxTurnMs: maxTurnMsOpt, maxTurnTokens: maxTurnTokensOpt, retryBaseMs = 600, noLimits = false, hooksConfig = null, hooksRunner = null, sessionId = null, drainSteer = null, resolveConfig = null, cwd = process.cwd() }) {
+export async function runAgentTurn({ config, messages, confirmedHosts = [], onToken, onEvent, onToolLifecycle = null, onUsage = null, tools, toolsSchema = null, systemPrompt: systemPromptOverride = null, roleMode = 'audit', forceFirstToolChoice = false, fetchImpl = fetch, summarize, summarizeRaw = null, compactContext = null, signal, maxTurns = DEFAULT_MAX_TURNS, maxTurnMs: maxTurnMsOpt, maxTurnTokens: maxTurnTokensOpt, retryBaseMs = 600, noLimits = false, hooksConfig = null, hooksRunner = null, sessionId = null, drainSteer = null, retryProgressReplies = null, resolveConfig = null, cwd = process.cwd() }) {
   if (signal?.aborted) return { cancelled: true, interrupted: true, partialContent: '', answer: '', trace: [] };
   if (!config?.baseUrl || !config?.apiKey) {
     return { error: t('尚未配置网关：请到左下角「模型设置」添加供应商（Base URL / API Key / 模型）并启用'), trace: [] };
@@ -2000,6 +2027,9 @@ export async function runAgentTurn({ config, messages, confirmedHosts = [], onTo
   const warnings = [];
   let toolChoiceUnsupported = false; // 网关拒绝 tool_choice 后不再带该字段
   let retriedForTools = false; // 首轮空转提醒只重试一次
+  let progressRecoveries = 0;
+  let lastProgressRecovery = 0;
+  let previousActions = null;
   let emptyNudges = 0; // 空回复补交次数：最多 MAX_EMPTY_NUDGES 次（第一次普通催，第二次强制只输出正文）
   let repetitiveNudges = 0; // 复读熔断后的催收次数：最多 MAX_REPETITION_NUDGES 次（round8 新增）
   let longThinkNudges = 0; // 「想太久」的催收次数：与复读分开计额度（2026-11-20）
@@ -2490,6 +2520,32 @@ export async function runAgentTurn({ config, messages, confirmedHosts = [], onTo
         onEvent?.({ kind: 'activity', label: t('补交结论（{n}/{max}）…', { n: emptyNudges, max: MAX_EMPTY_NUDGES }) });
         continue;
       }
+
+      if (retryProgressReplies?.() && trace.length && (!finishReason || finishReason === 'stop')) {
+        const lastUser = convo.findLast((message) => {
+          const original = undecoratedMessages.get(message) ?? message;
+          return isRealUserText(original) && !isAutomaticMessage(original);
+        });
+        const completedWork = new Map(trace.filter(successfulWork).map((item) => [workKey(item.tool, item.args), item]));
+        if (completedWork.size && isExecutionProgressReply(undecoratedMessages.get(lastUser) ?? lastUser, content)) {
+          if (progressRecoveries < MAX_PROGRESS_RECOVERIES && completedWork.size > lastProgressRecovery) {
+            progressRecoveries += 1;
+            lastProgressRecovery = completedWork.size;
+            previousActions = new Set([...completedWork].filter(([, item]) => REPLAY_SENSITIVE_TOOLS.has(item.tool)).map(([key]) => key));
+            convo.push({ role: 'assistant', content });
+            convo.push({ role: 'user', content: '[系统] 上条消息仅描述接下来要做什么。请在用户原有授权范围内继续，先执行明确的下一步，再报告实际结果。沿用已有工具记录，不要重复已做工作。需要用户决定、批准或提供信息时，把问题说清楚并等待答复。' });
+            onToken?.('\n\n');
+            onEvent?.({ kind: 'activity', label: t('继续执行下一步…'), progressRetry: true });
+            continue;
+          }
+          onEvent?.({ kind: 'turn-end', ms: Date.now() - turnStart });
+          return await runStopHook({
+            answer: String(content).trim() + '\n\n' + t('本轮仍缺少后续执行结果，任务尚未完成。'),
+            incompleteReply: true, reasoning: reasoningAll || undefined, trace, workedMs: Date.now() - turnStart,
+            usage: lastUsage || undefined, usageTotal, finishReason: lastFinishReason, roundsUsed: turnsUsed, warnings
+          });
+        }
+      }
       const emptyReply = !String(content || '').trim();
       if (emptyReply) {
         warnings.push(t('空回复补交 {n} 次仍无正文，已改用 transcript 兜底交付', { n: emptyNudges }));
@@ -2539,9 +2595,12 @@ export async function runAgentTurn({ config, messages, confirmedHosts = [], onTo
       }
       : onToolLifecycle;
     const toolResults = await runToolCalls(toolCalls, {
-      tools, onEvent, toolConcurrency: config.toolConcurrency, signal, onToolLifecycle: lifecycleWithNote, invalid: inspected.invalid
+      tools, onEvent, toolConcurrency: config.toolConcurrency, signal, onToolLifecycle: lifecycleWithNote, invalid: inspected.invalid, previousActions
     });
     toolWaitMs += Date.now() - toolStartedAt;
+    if (previousActions && toolResults.some(({ trace: item }) => item && (item.tool === 'edit_file' || item.tool === 'write_file') && successfulWork(item))) {
+      previousActions = null;
+    }
     if (toolResults[0]?.trace && (roundThought || roundSay)) {
       if (roundThought) toolResults[0].trace.thought = roundThought.slice(0, 4000);
       if (roundSay) toolResults[0].trace.say = roundSay.slice(0, 2000);

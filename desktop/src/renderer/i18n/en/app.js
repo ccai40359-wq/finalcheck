@@ -267,4 +267,7 @@ export const EN_APP = {
   // 0.33.7 提问卡收成一行
   '你回答了：': 'You answered:',
   '计划已回复：': 'Plan reply:',
+  '继续执行下一步…': 'Continuing with the next step…',
+  '本轮仍缺少后续执行结果，任务尚未完成。': 'The current turn ended without the remaining execution results. The task is still incomplete.',
+  '此操作在继续前已经成功执行，已跳过重复调用。请核对现状或执行下一步。': 'This operation succeeded before the continuation, so the duplicate was skipped. Check the current state or proceed to the next step.',
 };
