@@ -19,6 +19,8 @@ export const EN_APP = {
   '移除附件': 'Remove attachment',
   '{n} 轮': '{n} turns',
   '恢复会话': 'Restore session',
+  '排序保存失败，请重试。': 'Could not save the order. Try again.',
+  '已将 {name} 调整到第 {position} 位': 'Moved {name} to position {position}',
   '归档会话（历史与记忆保留，在 Archived 里可找回）': 'Archive session (history and memory kept; restorable under Archived)',
   '从列表移除项目（不删磁盘目录）': 'Remove workspace from list (keeps the folder on disk)',
   '在这个项目里新建对话': 'New session in this workspace',

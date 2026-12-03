@@ -1,13 +1,22 @@
 // 左栏（液态玻璃）：Workspaces / 项目行 / 会话行 / Archived / Show more / 底部 Settings。
-// 纯展示组件：所有状态仍在 App，行为通过 props 回调（与原 App.jsx 内联 JSX 一一对应）。
+// 项目与会话数据由 App 提供，手动顺序仅作为侧栏显示偏好保存。
 import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n/core.mjs';
 import { prettyTitle, relTime } from '../lib/app-helpers.mjs';
 import { sidebarUpdateButton } from '../lib/sidebar-update.mjs';
+import { applySidebarOrder, moveSidebarItem, readSidebarOrders, saveSidebarOrder, sidebarGroupKey } from '../lib/sidebar-order.mjs';
 import { IconPlusCircle, IconFolderPlus, IconFolder, IconPlus, IconTrash, IconArchive, IconUnarchive, IconGear, Spinner } from './Icons.jsx';
 import { MobileButton } from './MobilePanel.jsx';
+import { useSidebarSort } from './useSidebarSort.js';
 
 const SESSION_PREVIEW = 5; // 每个工作区默认露出几条会话，其余走 Show more
+
+function activateRow(event) {
+  if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey
+    || !['Enter', ' '].includes(event.key)) return;
+  event.preventDefault();
+  event.currentTarget.click();
+}
 
 // 金色 Update 按钮（0.29.4 起替代旧红点/绿点）：只在发现新版本时渲染（无更新=不渲染）。
 // available → 「Update v{v}」点击下载；downloading → 「下载中 {p}%」禁点（进度详情在 Settings 页）；
@@ -45,6 +54,33 @@ export default function Sidebar({
   const [animating, setAnimating] = useState(false);
   const asideRef = useRef(null);
   const firstRef = useRef(true);
+  const [sortOrders, setSortOrders] = useState(readSidebarOrders);
+  const [sortError, setSortError] = useState('');
+  const [sortAnnouncement, setSortAnnouncement] = useState('');
+  const projectGroup = sidebarGroupKey('projects');
+  const orderedProjects = applySidebarOrder(projects, sortOrders[projectGroup]);
+  const scrollRef = useSidebarSort(collapsed, (kind, projectId, sourceId, targetId) => {
+    const group = sidebarGroupKey(kind, projectId);
+    const list = kind === 'projects'
+      ? orderedProjects
+      : applySidebarOrder((projectId === activeProjectId ? sessions : projectSessions[projectId] || [])
+        .filter((session) => Boolean(session.archived) === (kind === 'archived')), sortOrders[group]);
+    const move = moveSidebarItem(list, sourceId, targetId);
+    if (!move) return false;
+    try {
+      setSortOrders(saveSidebarOrder(sortOrders, group, move.items));
+    } catch {
+      setSortError(t('排序保存失败，请重试。'));
+      return false;
+    }
+    const moved = move.items[move.position - 1];
+    setSortError('');
+    setSortAnnouncement(t('已将 {name} 调整到第 {position} 位', {
+      name: kind === 'projects' ? moved.name : prettyTitle(moved.title),
+      position: move.position
+    }));
+    return true;
+  });
   useEffect(() => {
     if (firstRef.current) { firstRef.current = false; return; } // 首次挂载不播动画
     setAnimating(true);
@@ -93,17 +129,20 @@ export default function Sidebar({
       </div>
 
       {/* 工作区列表：每个 Workspace 独立展开/收起（可同时展开多个，ZCode 语义）；默认 5 条，多的 Show more */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2">
+      {sortError && <div role="alert" className="px-3.5 pb-1 text-[11px] text-goldSoft">{sortError}</div>}
+      <div className="sr-only" role="status">{sortAnnouncement}</div>
+      <div ref={scrollRef} data-sidebar-scroll className="flex-1 min-h-0 overflow-y-auto px-2 pb-2">
         {!y && <div className="text-xs text-mute/70 px-2 py-3">{t('浏览器直开：项目/会话不可用')}</div>}
         {y && booted && projects.length === 0 && <div className="text-xs text-mute/70 px-2 py-3">No workspaces yet</div>}
-        {projects.map((p) => {
+        <div data-sidebar-sort-group="projects">
+        {orderedProjects.map((p) => {
           const isActive = p.id === activeProjectId;
           const open = isProjectExpanded(p);
           const cached = isActive ? sessions : projectSessions[p.id];
           const loading = open && !isActive && projectSessions[p.id] === undefined;
           const list = open ? (cached || []) : [];
-          const live = list.filter((x) => !x.archived);   // 归档的默认不出现（文件、历史、记忆都还在磁盘上）
-          const arch = list.filter((x) => x.archived);
+          const live = applySidebarOrder(list.filter((x) => !x.archived), sortOrders[sidebarGroupKey('live', p.id)]);
+          const arch = applySidebarOrder(list.filter((x) => x.archived), sortOrders[sidebarGroupKey('archived', p.id)]);
           const headerCount = cached ? live.length : (p.sessionCount || 0);
           const expanded = !!showAllSessions[p.id];
           const archOpen = !!showArchived[p.id];
@@ -114,7 +153,9 @@ export default function Sidebar({
             const sActive = s.id === activeId && page === 'chat';
             const running = !!runningIds[s.id];
             return (
-              <div key={s.id} onClick={() => onOpenSession(p, s)}
+              <div key={s.id} data-sidebar-sort-id={s.id} data-sidebar-sort-handle
+                role="group" aria-label={prettyTitle(s.title)} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                tabIndex={0} onKeyDown={activateRow} onClick={() => onOpenSession(p, s)}
                 onContextMenu={(e) => { e.preventDefault(); onOpenRowMenu(e.clientX, e.clientY, s, p); }}
                 title={`${prettyTitle(s.title)} · ${new Date(s.updatedAt).toLocaleString('zh-CN')}${s.turns ? ` · ${t('{n} 轮', { n: s.turns })}` : ''}`}
                 className={`group relative flex items-center gap-1.5 rounded-lg pl-2 pr-1.5 py-1.5 cursor-pointer transition-colors duration-150 ${s.archived ? 'opacity-45' : ''} ${
@@ -137,8 +178,9 @@ export default function Sidebar({
             );
           };
           return (
-            <div key={p.id} className="mb-0.5">
-              <div onClick={() => onToggleProject(p)} title={p.path}
+            <div key={p.id} data-sidebar-sort-id={p.id} data-sidebar-project-id={p.id} className="mb-0.5">
+              <div data-sidebar-sort-handle role="group" aria-label={p.name} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                tabIndex={0} onKeyDown={activateRow} onClick={() => onToggleProject(p)} title={p.path}
                 className={`group relative flex items-center gap-1 rounded-lg pl-1 pr-1.5 py-1.5 cursor-pointer transition-colors ${
                   isActive ? 'text-ink' : 'text-ink/70 hover:bg-lift/[0.05] hover:text-ink'}`}>
                 <span role="button" tabIndex={-1}
@@ -171,7 +213,11 @@ export default function Sidebar({
                   ) : (
                     <>
                       {list.length === 0 && <div className="px-2 py-1 text-[10px] text-mute/30">No sessions</div>}
-                      {shown.map((s) => renderSessionRow(s))}
+                      {shown.length > 0 && (
+                        <div data-sidebar-sort-group="live" data-sidebar-project-id={p.id}>
+                          {shown.map(renderSessionRow)}
+                        </div>
+                      )}
                       {live.length > SESSION_PREVIEW && (
                         <button onClick={() => setShowAllSessions((v) => ({ ...v, [p.id]: !v[p.id] }))}
                           className="mt-0.5 w-full text-left px-2 py-1 rounded-lg text-[11px] text-mute/55 hover:text-goldSoft hover:bg-lift/[0.045] transition-colors">
@@ -186,7 +232,11 @@ export default function Sidebar({
                               className={`transition-transform duration-300 ${archOpen ? '' : '-rotate-90'}`}><path d="M6 9l6 6 6-6" /></svg>
                             Archived <span className="text-mute/30 tabular-nums">{arch.length}</span>
                           </button>
-                          {archOpen && arch.map((s) => renderSessionRow(s))}
+                          {archOpen && (
+                            <div data-sidebar-sort-group="archived" data-sidebar-project-id={p.id}>
+                              {arch.map(renderSessionRow)}
+                            </div>
+                          )}
                         </>
                       )}
                     </>
@@ -196,6 +246,7 @@ export default function Sidebar({
             </div>
           );
         })}
+        </div>
       </div>
 
       {/* 底部：Settings + 金色 Update 按钮（0.29.4 起替代旧红点/绿点）。

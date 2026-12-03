@@ -805,6 +805,50 @@ button, [role="button"] {
   .fc-sidebar { transition: none; }
 }
 
+[data-sidebar-sort-handle] { user-select: none; }
+[data-sidebar-sort-handle]:focus-visible {
+  outline: 1px solid rgb(var(--fc-gold) / 0.8);
+  outline-offset: -1px;
+}
+
+[data-sidebar-sorting] { overflow-anchor: none; }
+[data-sidebar-sorting], [data-sidebar-sorting] [data-sidebar-sort-handle] { cursor: grabbing; }
+[data-sidebar-sort-active] > [data-sidebar-sort-id] {
+  translate: 0 var(--fc-sidebar-sort-shift, 0px);
+  transition: translate 175ms cubic-bezier(.2,.8,.2,1);
+}
+[data-sidebar-sort-source] { opacity: 0 !important; }
+
+.fc-sidebar-sort-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+}
+.fc-sidebar-sort-layer > * {
+  position: absolute;
+  top: 0;
+  margin: 0;
+  will-change: transform;
+}
+.fc-sidebar-sort-ghost {
+  color: rgb(var(--fc-ink));
+  background: rgb(var(--fc-pop));
+  box-shadow: inset 0 0 0 1px rgb(var(--fc-gold) / 0.48), 0 4px 12px rgb(var(--fc-base) / 0.35);
+  opacity: 1;
+}
+.fc-sidebar-sort-ghost.fc-sidebar-sort-outside { opacity: 0.55; }
+.fc-sidebar-sort-marker {
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: rgb(var(--fc-gold) / 0.82);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sidebar-sort-active] > [data-sidebar-sort-id] { transition: none; }
+}
+
 /* ---- CU 迷你对话窗（0.29.7）：操控模式把主窗缩到 360px，此时只留对话流+输入框 ----
    设计缺陷修复：此前只是把整套桌面版布局硬缩，侧栏把 360px 吃光、对话区完全看不见。
    开关用 body.fc-cu-mini（主进程 CU 模式注入/移除），不用 @media 窗口宽度——
