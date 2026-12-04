@@ -104,6 +104,7 @@ export const EN_APP = {
   '当前回合结束后自动发送（Steer 会中断当前回合并重发）': 'Sends when this turn ends (Steer interrupts this turn and resends)',
   '正在中断当前回合…': 'Interrupting the current turn…',
   '中断当前回合，并用这条消息重开一个新回合': 'Interrupt this turn and restart it with this message',
+  '当前回合没有及时停下，编辑的内容还在输入框里；停下后再点发送': 'The current turn did not stop in time; your edit is still in the input box. Send it again once the turn has stopped.',
   '旧回合没有及时停止，这条消息已保留在对话里；等它停下来后请手动重发': 'The previous turn did not stop in time; the message stays in the conversation — resend it once the turn is idle',
   '会话已切换，这条 Steer 消息没有发送（已从排队区移除）': 'The session changed — this Steer message was not sent (it was removed from the queue)',
   '这条排队消息是空的，无法 Steer': 'This queued message is empty — cannot Steer',

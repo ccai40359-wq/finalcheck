@@ -930,12 +930,16 @@ export function registerAgentIpc({
         home: process.env.USERPROFILE || process.env.HOME || null
       });
       crossAllowed = cross.allowed.map((x) => x.path);
-      if (crossAllowed.length) {
+      // 0.36.1：用户贴的图片 / 附件存在数据目录的 attachments 下，消息里带着它的绝对路径——授权照旧（要能读），
+      // 但不再每轮都弹「跨项目操作 1 个目录：…attachments/xxx.png」（那是用户自己的附件，不是别的项目）
+      const attachRoot = path.join(getDataRoot(), 'attachments').replace(/\\/g, '/').toLowerCase() + '/';
+      const crossShown = crossAllowed.filter((p) => !String(p).replace(/\\/g, '/').toLowerCase().startsWith(attachRoot));
+      if (crossShown.length) {
         sendEvent({
           kind: 'notice',
           message: t('跨项目操作 {n} 个目录（仅因你本轮明确提到）：{list}', {
-            n: crossAllowed.length,
-            list: crossAllowed.slice(0, 3).join('、')
+            n: crossShown.length,
+            list: crossShown.slice(0, 3).join('、')
           })
         });
       }

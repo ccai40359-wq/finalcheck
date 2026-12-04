@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.36.1] - 2026-12-04
+
+### Fixed
+
+- Asking FinalCheck to "check this feature / PR / branch and fix anything wrong" now tests it against the requirements, adds edge cases and fixes what it finds, instead of first asking for an L1/L2/L3 tier and producing an unrelated security audit report; asking to audit a project or run a security check works as before.
+- Editing an earlier message (including one with images) while a task is still running now stops the task and restarts from that message with your edit; previously the edit was appended at the end as a new message and the old conversation stayed.
+- Sending a message with an image no longer shows a "cross-project access: 1 folder …attachments…" notice every time.
+
+### Improved
+
+- Your computer no longer goes to sleep while a task is running (only sleep is blocked; the screen can still turn off and lock), and normal sleep returns as soon as all tasks finish; set keepAwakeWhileRunning: false in the config to turn this off.
+
 ## [0.36.0] - 2026-12-04
 
 ### Fixed

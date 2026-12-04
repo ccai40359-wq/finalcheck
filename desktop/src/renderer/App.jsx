@@ -1511,7 +1511,7 @@ export default function App() {
     return sid;
   };
 
-  const sendOnce = async (override = null) => {
+  const sendOnce = async (override = null, opts = {}) => {
     const sendProjectId = activeProjectIdRef.current; // 本轮新建会话的归属：之后切项目也不串桶
     const queued = !!override;
     const typedRaw = String(queued ? (override.text || '') : input).trim();
@@ -1551,6 +1551,19 @@ export default function App() {
     }
     // 忙时不再丢弃：入队（FIFO），当前回合照常跑，回合结束由 effect 自动发队首
     if (runningIds[activeId] || stoppingIds[activeId]) {
+      // 0.36.1 用户实测：回合在跑时编辑旧消息，旧版把它入队、丢掉编辑意图，回合结束后接在末尾当新消息发（不回退）。
+      // 编辑 = 从那条重开：先停掉当前回合、等它收尾，再用新闭包重发（走下面的回退 + 发送）。只重试一次，防止死循环。
+      if (!queued && editing && activeId && !opts.afterEditStop) {
+        const sid = activeId;
+        pumpingRef.current = false;
+        if (!stoppingRef.current.has(sid)) await stop();
+        if (!(await waitTurnSettled(sid)) || activeIdRef.current !== sid) {
+          setMessages((prev) => [...prev, { role: 'notice', content: t('当前回合没有及时停下，编辑的内容还在输入框里；停下后再点发送') }]);
+          return;
+        }
+        await sendRef.current?.(null, { afterEditStop: true });
+        return;
+      }
       if (!queued) enqueueCurrent();
       else if (activeId) { // 自动发送碰上并发忙：把队首原样放回去，避免消息丢
         setQueueBySession((prev) => ({ ...prev, [activeId]: [override, ...(prev[activeId] || [])] }));

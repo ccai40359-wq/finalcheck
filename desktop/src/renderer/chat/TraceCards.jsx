@@ -1069,6 +1069,8 @@ export function TraceBlock({ trace, onOpenStep = null, onRecover = null, only = 
           const answer = r.approved === true ? t('已批准') : r.approved === false ? t('要求修改：{f}', { f: r.feedback || '' }) : '';
           return <AskUserCard key={i} payload={{ kind: 'plan', callId: entry.callId || null, question: String(entry.args?.plan || ''), options: [], status, answer }} />;
         }
+        // 0.36.1：被前置闸拦下（needAsk，没真正体检）的调用不画空的「体检报告」卡
+        if (entry.tool === 'audit_project' && asObj(parseMaybe(entry.result))?.needAsk) return null;
         if (entry.tool === 'audit_project' || entry.tool === 'get_report') return <ReportCard key={i} args={entry.args} result={entry.result} repeatLabel={repeatLabel} />;
         if (entry.tool === 'probe_target') return <ProbeCard key={i} args={entry.args} result={entry.result} repeatLabel={repeatLabel} />;
         if (entry.tool === 'stress_target') return <StressCard key={i} args={entry.args} result={entry.result} repeatLabel={repeatLabel} />;

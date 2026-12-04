@@ -114,3 +114,30 @@ test('计划审批实时卡带上 kind（否则计划 Markdown 不渲染）', ()
   const ask = readFileSync(new URL('../desktop/src/main/ask-user.mjs', import.meta.url), 'utf8');
   assert.match(ask, /kind: 'plan'|kind:\s*isPlan|\.\.\.\(isPlan/);
 });
+
+// 0.36.1：功能验收不是安全审计。旧版「帮我验收一下这个功能，有问题直接修」进审计轨：
+// 先问 L1/L2/L3、跑 audit_project 出体检报告（没 lockfile 就「无法验收」），功能本身的边界 bug 靠运气。
+test('验收功能 / PR / 分支走开发轨；验收项目、审计、体检、安全仍走审计轨', () => {
+  for (const prompt of [
+    '这个功能我已经做完了，测试也都过了。帮我验收一下是不是真的做好了，有问题直接修好，最后告诉我结论。',
+    '帮我验收一下这个PR',
+    '我在 feature/money 分支上把 formatMoney 做完了，准备合进 main。帮我验收一下能不能合',
+    '验收一下登录功能能不能用',
+    '修复写完了，你验收一下对不对'
+  ]) assert.equal(analyzeTurnIntent([u(prompt)]).repositoryAudit, false, prompt);
+  for (const prompt of [
+    '对这个项目做一次验收',
+    '帮我验收这个项目',
+    '帮我验收这个功能有没有安全漏洞',
+    '帮我体检一下这个功能',
+    '给当前仓库做一次审计'
+  ]) assert.equal(analyzeTurnIntent([u(prompt)]).repositoryAudit, true, prompt);
+});
+
+test('开发轨提示词：功能验收要补边界用例、不调 audit_project；被前置闸拦下的体检不画空报告卡', () => {
+  const root = new URL('../', import.meta.url);
+  const svc = readFileSync(new URL('desktop/src/main/agent-service.mjs', root), 'utf8');
+  assert.match(svc, /功能验收：对照需求逐条实测，补上边界用例[^']*不要为此调用 audit_project/);
+  const cards = readFileSync(new URL('desktop/src/renderer/chat/TraceCards.jsx', root), 'utf8');
+  assert.match(cards, /entry\.tool === 'audit_project' && asObj\(parseMaybe\(entry\.result\)\)\?\.needAsk\) return null;/);
+});
