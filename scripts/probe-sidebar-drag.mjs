@@ -11,7 +11,7 @@
 //   T2 触屏直接滑动   手指按下就滑（滚动手势）→ 期望顺序不变
 // 指标：每个场景成功率；拖动场景另记「按下 → 拿起（出现拖影）」延迟。
 //
-// 用法：node scripts/probe-sidebar-drag.mjs --root=<仓库> --label=<名> [--runs=8] [--port=9361]
+// 用法：node scripts/probe-sidebar-drag.mjs --root=<仓库> --label=<名> [--runs=8] [--port=9361] [--exe=<打包产物>]
 // 全部数据在 .tmp/probe-sidebar-drag/<label>/ 下（独立 userData / 项目目录），不碰本机正在用的 FinalCheck。
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -57,9 +57,11 @@ for (let i = 1; i <= 5; i++) {
 }
 
 // ---------- 启动 ----------
-const electronExe = (await import(pathToFileURL(path.join(root, 'desktop/node_modules/electron/index.js')).href)).default;
+// --exe=<打包产物 FinalCheck.exe>：直接测安装包里的程序（不传则用源码 + electron）
+const packaged = arg('exe', '');
+const electronExe = packaged || (await import(pathToFileURL(path.join(root, 'desktop/node_modules/electron/index.js')).href)).default;
 const { ELECTRON_RUN_AS_NODE: _n, ...env } = process.env;
-const child = spawn(electronExe, [path.join(root, 'desktop'), `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`, '--no-first-run'], {
+const child = spawn(electronExe, [...(packaged ? [] : [path.join(root, 'desktop')]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`, '--no-first-run'], {
   env: { ...env, FINALCHECK_UI_SELFCHECK: '1', FINALCHECK_CONFIG_FILE: path.join(userData, 'config.json') },
   stdio: 'ignore', windowsHide: false
 });
