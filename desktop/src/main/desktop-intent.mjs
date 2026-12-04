@@ -43,10 +43,10 @@ export function analyzeTurnIntent(messages) {
 }
 
 
-const EXECUTION_REQUEST = /(?:^|[\s，。；：,;:\n])(?:(?:请|帮我|先|现在|直接|开始|继续|去|把|再)\s*)*(?:修(?:复|正)?|修改|改动|更改|创建|新建|实现|生成|更新|执行|运行|跑(?:完|一下)?测试|(?:做|处理)\s*(?:issue\b|#\d+))|(?:^|[\n,;:.])\s*(?:(?:please|first|then|now|can you|could you)\s+)?(?:fix|implement|edit|create|run|execute|update|patch)\b/i;
+const EXECUTION_REQUEST = /(?:^|[\s，。；：,;:\n])(?:(?:请|帮我|先|现在|直接|开始|继续|去|把|再)\s*)*(?:修(?:复|正)?|修改|改动|更改|改(?:这|那|完|好|掉|成|一下|\s*\d)|创建|新建|实现|生成|更新|执行|运行|推送|提交|跑(?:完|一下)?测试|跑[^，。；\n]{0,12}(?:单测|测试)|(?:做|处理)\s*(?:issue\b|#\d+))|(?:^|[\n,;:.])\s*(?:(?:please|first|then|now|can you|could you)\s+)?(?:fix|implement|edit|create|run|execute|update|patch)\b/i;
 const EXECUTION_STATUS_QUESTION = /(?:修完|修好|改好|处理完|修复了|修改了|做完|完成了)(?:了吗|吗|没有|没|没了)|有没有(?:修好|修复|处理完|完成)|\b(?:did you|have you|is it fixed|is it done)\b/i;
 const DEFER_EXECUTION = /(?:先|只|仅)(?:给(?:个|出)?|写(?:个|出)?|列(?:个|出)?|做(?:个)?)\s*(?:实施)?(?:计划|方案|设计)|(?:等|待)(?:到)?我|(?:批准|授权|确认|同意)(?:好)?(?:之前|以前|前)|(?:先|暂时)?不动手|(?:先别|先不要|暂停|停下|停止)(?:执行|修改|操作|工作)?|(?:计划|方案|授权|批准|审批)(?:确认|通过)?后再(?:做|开始|执行|动手)|\b(?:plan only|wait for (?:my|approval)|after i (?:approve|confirm)|don't start|stop executing)\b/i;
-const PROGRESS_ONLY = /(?:^|[\n。；，.!;,])\s*(?:我(?:现在|接下来)?(?:先|(?:会|将|要|得)先?|接着)|(?:下一步|接下来)(?:[：:\s]*我)?(?:会|要|将|先)?|(?:还)?(?:要|得)(?=确认|核对|检查)|(?:i(?:'ll| will| am going to| need to)|next,?\s+i(?:'ll| will)))\s*(?:继续|去|再|先|仔细|尝试)?\s*(?:确认|核对|查看|检查|读|看|查|定位|修改|修复|执行|运行|测试|验证|分析|整理|写|check\b|read\b|inspect\b|verify\b|run\b|test\b|fix\b|edit\b|update\b|write\b)/i;
+const PROGRESS_ONLY = /(?:^|[\n。；，.!;,])\s*(?:我(?:现在|接下来)?(?:先|(?:会|将|要|得)先?|接着)|(?:下一步|接下来)(?:[：:\s]*我)?(?:会|要|将|先)?|(?:还)?(?:要|得)(?=确认|核对|检查)|(?:i(?:'ll| will| am going to| need to)|next,?\s+i(?:'ll| will))|现在(?:我)?(?:就)?)\s*(?:继续|去|再|先|仔细|尝试|来)?\s*(?:确认|核对|查看|检查|读|看|查|定位|修改|修复|执行|运行|测试|验证|分析|整理|写|试|装|安装|跑|打开|用|启动|部署|check\b|read\b|inspect\b|verify\b|run\b|test\b|fix\b|edit\b|update\b|write\b)/i;
 const COMPLETE_OR_WAITING = /[？?]|(?:请|需要|由)你(?:确认|选择|决定|回复|授权|提供|操作)|等(?:待)?(?:你|您|用户)|(?:你|您|用户)(?:先)?(?:点头|批准|确认|授权|同意|回复|决定)后|(?:你的|您的|用户的)(?:同意|确认|批准|回复|许可|授权)|(?:批准|授权|同意|确认)后再|(?:先|暂时)?停在这里|等(?:待)?(?:确认|审批|授权|回复)|(?:已|已经)(?:全部)?(?:完成|修复|修改|验证|通过|写入)|尚未完成的原因|无法(?:继续|执行|修改)|权限不足|缺少(?:授权|权限|凭据)|阻塞|\b(?:please confirm|waiting for|awaiting|pending (?:your|approval)|blocked|completed|verified|i can't|cannot continue)\b/i;
 
 /** A progress message emitted as the final SSE response of an explicit implementation task. */
@@ -57,7 +57,10 @@ export function isExecutionProgressReply(message, reply) {
   if (intent.readOnly || INFORMATIONAL.test(text) || DEFER_EXECUTION.test(text) || EXECUTION_STATUS_QUESTION.test(text)) return false;
   if (!intent.writesFiles && !EXECUTION_REQUEST.test(text)) return false;
   const answer = String(reply || '').trim();
-  return answer.length <= 420 && !COMPLETE_OR_WAITING.test(answer) && PROGRESS_ONLY.test(answer);
+  // 0.36.3 用户实测：「推送完成。现在试装本地缺的 web 依赖，好用真浏览器看一眼「无痕」小标和设置页：」被当成最终回复，回合停了。
+  // 冒号结尾说明后面本该跟着动作；旧规则只认「我先…」「接下来我会…」，也不认「改这 4 处」「改完跑单测」「推送后」是动手任务。
+  const announcesNext = /[：:]\s*$/.test(answer);
+  return answer.length <= 420 && !COMPLETE_OR_WAITING.test(answer) && (PROGRESS_ONLY.test(answer) || announcesNext);
 }
 
 const DESKTOP_TARGET = /操控(?:电脑|桌面)|(?:电脑|桌面)(?:的)?(?:软件|应用|程序|客户端|窗口)|(?:桌面|电脑)(?:上|屏幕)|(?:桌面|电脑)本身|(?:电脑|桌面|整个)屏幕|(?:鼠标|键盘|任务栏|开始菜单)|(?:微信|企业微信|钉钉|飞书|记事本|计算器|资源管理器|文件管理器|剪映|远程桌面)|\b(?:word|excel|wps|powerpoint|notepad|calculator|photoshop|outlook|wechat|qq|desktop|mouse|keyboard|taskbar)\b/i;

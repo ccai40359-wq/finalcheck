@@ -11,6 +11,8 @@ test('foreground execution continues past progress-only replies without broadeni
   const jobs = [
     { id: 'NEXT', text: '先修评论中提到的断线 bug，再补验证结果到 next.txt。', interim: '任务较多，我先读完整的断线 bug 评论，再看三个文件的现状。', recover: true },
     { id: 'CHECK', text: '当前仓库做 issue #16，确认进程状态并把验证结果写入 check.txt。', interim: 'EXIT=0，要确认进程是否真的还在运行（head 可能提前关闭管道）。', recover: true },
+    // 0.36.3 用户实测：任务说「改这 4 处、改完跑 web 单测、推送后回复」，回复以冒号收尾只报下一步，旧版当成最终回复停了
+    { id: 'COLON', text: '#89 的 base 已改成 main。请按预审评论改这 4 处，改完跑 web 单测，推送后在 PR 里逐条回复。', interim: '推送完成。现在试装本地缺的 web 依赖，好用真浏览器看一眼设置页：', recover: true },
     { id: 'NOOP', text: fix, interim: next, repeat: true },
     { id: 'DONE', text: fix, interim: '已完成，断线场景已通过验证。' },
     { id: 'ASK', text: fix, interim: '我先查看日志。需要你确认是否允许重启服务，确认后我再执行。', offeredWrite: true },

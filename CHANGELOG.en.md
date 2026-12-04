@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.36.3] - 2026-12-05
+
+### Fixed
+
+- When the AI, midway through a development task, replies with only its next step (such as "Pushed. Now installing the deps and taking a look at the settings page:"), it now carries on and does that step instead of stopping until you say "continue".
+- Text typed but not sent in one session no longer follows you into another session's input box; switching back restores the unsent text and attachments.
+
 ## [0.36.2] - 2026-12-04
 
 ### Fixed

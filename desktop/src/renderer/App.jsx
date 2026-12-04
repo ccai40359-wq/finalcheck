@@ -252,6 +252,33 @@ export default function App() {
   const [ctxStats, setCtxStats] = useState(null);
   const [attachments, setAttachments] = useState([]); // [{path,name,size,preview}]
   const [pastedBlocks, setPastedBlocks] = useState([]); // 长粘贴文本块：[{id,text,lines,expanded}]（发送时并入正文）
+  // 0.36.3 用户实测：在会话 A 输入框打了字没发，点会话 B，字还在 B 的输入框里（输入框只有一份全局状态）。
+  // 每个会话各存一份草稿（正文 / 附件 / 粘贴块）：切走时存下，切回来恢复；没建会话的草稿页用 key=draft。
+  // 编辑历史消息的状态（editing.index 指向旧会话的消息）切会话时也作废。
+  // 用 layout effect：在浏览器绘制前换掉，不会闪一下旧会话的字。
+  const composerDraftsRef = useRef(new Map());
+  const composerLastRef = useRef({ key: 'draft', input: '', attachments: [], pastedBlocks: [] });
+  useLayoutEffect(() => {
+    const key = activeId || 'draft';
+    const prev = composerLastRef.current;
+    if (prev.key === key) return;
+    if (String(prev.input || '').trim() || prev.attachments.length || prev.pastedBlocks.length) {
+      composerDraftsRef.current.set(prev.key, { input: prev.input, attachments: prev.attachments, pastedBlocks: prev.pastedBlocks });
+    } else composerDraftsRef.current.delete(prev.key);
+    const next = composerDraftsRef.current.get(key) || { input: '', attachments: [], pastedBlocks: [] };
+    composerDraftsRef.current.delete(key);
+    setInput(next.input);
+    setAttachments(next.attachments);
+    setPastedBlocks(next.pastedBlocks);
+    setEditing(null);
+    composerLastRef.current = { key, ...next, justSwitched: true };
+  }, [activeId]);
+  useLayoutEffect(() => {
+    const key = activeId || 'draft';
+    // 切换那一次提交里 input 等还是旧会话的值：跳过这一次，等恢复后的值渲染出来再记
+    if (composerLastRef.current.justSwitched) { composerLastRef.current = { ...composerLastRef.current, justSwitched: false }; return; }
+    composerLastRef.current = { key, input, attachments, pastedBlocks };
+  }, [activeId, input, attachments, pastedBlocks]);
   // 聊天区不在底部时显示「回到底部」按钮。0.35.1：不再是 App 级 state——底部附近滑动时箭头反复显隐，
   // 每次都让整个 App + 消息列表重渲染（用户长会话一次约 200ms，底部滑动卡顿的根因）。改成只有箭头自己订阅的小开关。
   const jumpFlagRef = useRef(null);
