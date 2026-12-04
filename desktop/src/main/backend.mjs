@@ -295,7 +295,9 @@ export function createBackend({ ipcMain, getWin, getDataRoot, engineUrl, repoRoo
       },
       // 0.34.1 任务栏提醒：提问/审批 → 红点+气泡音；任务完成 → 同样。
       // 无头环境（CLI/测试台）没窗口，模块里的 markAttention 会自己判空，不报错。
-      attention: await import(engineUrl('desktop/src/main/attention.mjs')).catch(() => null)
+      attention: await import(engineUrl('desktop/src/main/attention.mjs')).catch(() => null),
+      // 0.36.0：回合在跑时阻止系统睡眠（无头环境自动成空操作）
+      keepAwake: await import(engineUrl('desktop/src/main/keep-awake.mjs')).then((m) => m.createKeepAwake({ log }), () => null)
     });
   }
 

@@ -125,7 +125,8 @@ export function registerAgentIpc({
   shellAppRoot = null,
   durableRuns = null,
   registeredSessionProjectPathOf = sessionProjectPathOf,
-  attention = null
+  attention = null,
+  keepAwake = null
 }) {
   const workflowRunsDir = () => path.join(getDataRoot(), 'workflow-runs');
   // One snapshot per executing invocation only. Separate from activeChats because cancel removes
@@ -545,7 +546,12 @@ export function registerAgentIpc({
     if (sessionId) state.activeChats.set(sessionId, chatAbort);
     let outcome = 'error';
     let result;
+    // 0.36.0：回合在跑就不让系统睡眠（配置 keepAwakeWhileRunning: false 关闭）
+    let releaseAwake = () => {};
     try {
+      if (keepAwake && (await store.loadConfig().then((c) => c?.keepAwakeWhileRunning !== false, () => true))) {
+        releaseAwake = keepAwake.acquire(job?.kind || 'agent-run');
+      }
       if (job?.kind === 'wakeup') await sessions.appendNotice(sessionId, '⏰ 定时唤醒触发：' + String(job.label || job.prompt).slice(0, 60), 'wakeup');
       if (job) sendToWin('finalcheck:agent-event', { sessionId, runId: chatAbort.snapshot.runId, seq: ++chatAbort.snapshot.seq, ev: { kind: 'run-started' } });
       result = await runAgentChat({ messages, sessionId, chatAbort, unattended, planMode, job });
@@ -561,6 +567,7 @@ export function registerAgentIpc({
       try { console.warn('[agent-chat] 回合异常终止（已清理运行态）：' + (e?.stack || e)); } catch { /* 忽略 */ }
       throw e;
     } finally {
+      releaseAwake();
       if (sessionId && state.activeChats.get(sessionId) === chatAbort) state.activeChats.delete(sessionId);
       if (sessionId && liveRuns.get(sessionId) === chatAbort) liveRuns.delete(sessionId);
       // 0.33.5：回合期间完成、但没赶上注入的后台任务 → 让界面在空闲时自动起一轮
