@@ -503,10 +503,16 @@ function createPageState(salt) {
     invalidateRemoved(observer.takeRecords());
     const lines = [];
     let truncated = false;
+    // 0.36.0：div / span 这类「不描述的元素」里的裸文字也要进快照（以前只有 p / li / td / 标题等才带文字，
+    // 点完按钮出现在 <div> 里的结果、提示、价格模型都看不见，只能靠截图认字，会认错）。
+    // 文字行单独限额，不挤掉可操作控件的名额；超出的条数在 textOmitted 里告诉模型。
+    const textBudget = Math.max(20, Math.floor(maxNodes / 3));
+    let textLines = 0;
+    let textOmitted = 0;
     const match = query.toLowerCase();
-    const stack = document.body ? [{ element: document.body, depth: 0 }] : [];
+    const stack = document.body ? [{ element: document.body, depth: 0, covered: false }] : [];
     while (stack.length) {
-      const { element, depth } = stack.pop();
+      const { element, depth, covered } = stack.pop();
       const tag = element.localName.toLowerCase();
       if (skipTags.has(tag) || element.getAttribute('aria-hidden') === 'true') continue;
       const style = styleOf(element);
@@ -535,10 +541,13 @@ function createPageState(salt) {
       const describe = (actionable || structuralTags.has(tag) || element.hasAttribute('role') ||
         element.hasAttribute('aria-live')) && visible(element);
       let childDepth = depth;
+      // 子树的文字是否已经由某个祖先的整段文本 / 控件名称带出来了（避免同一段字出现两次）
+      let childCovered = covered;
       if (describe) {
         const name = labelOf(element, role, actionable);
         const href = linkTarget(element);
         const content = includeText || match ? contentOf(element, tag, role) : '';
+        if (content || actionable || tag === 'a' || tag === 'label' || tag === 'option') childCovered = true;
         if (!match || `${role} ${name} ${content} ${href}`.toLowerCase().includes(match)) {
           if (lines.length === maxNodes) { truncated = true; break; }
           let line = `${'  '.repeat(depth)}- ${role}`;
@@ -558,17 +567,33 @@ function createPageState(salt) {
           }
         }
       }
+      // 自己直接带非空文字节点的元素（<div>暗号 LIME-4417</div>、<span>¥199</span>）：整段 innerText 作为一行文字，
+      // 子树算已覆盖（行内的 <b> / <a> 不再重复）。只套着别的块、自己没字的容器继续往下走。
+      if (!childCovered && (includeText || match) && !element.shadowRoot && visible(element)
+        && Array.prototype.some.call(element.childNodes, (node) => node.nodeType === 3 && node.data.trim())) {
+        const text = normalize(element.innerText);
+        if (text && (!match || text.toLowerCase().includes(match))) {
+          if (textLines >= textBudget) textOmitted++;
+          else {
+            if (lines.length === maxNodes) { truncated = true; break; }
+            lines.push(`${'  '.repeat(childDepth)}- text ${JSON.stringify(text.slice(0, 160))}`);
+            textLines++;
+          }
+        }
+        childCovered = true;
+      }
       for (let child = element.lastElementChild; child; child = child.previousElementSibling) {
-        stack.push({ element: child, depth: childDepth });
+        stack.push({ element: child, depth: childDepth, covered: childCovered });
       }
       // 0.32.7：开放的 shadow root 里的内容（Web Components）；先压栈的后处理，所以它排在普通子节点前面
       if (element.shadowRoot) {
         for (let child = element.shadowRoot.lastElementChild; child; child = child.previousElementSibling) {
-          stack.push({ element: child, depth: childDepth });
+          stack.push({ element: child, depth: childDepth, covered: childCovered });
         }
       }
     }
     return { title: document.title, url: location.href, tree: lines.join('\n'), nodeCount: lines.length, truncated,
+      ...(textOmitted ? { textOmitted, textNote: `还有 ${textOmitted} 段文字没列出：用 query 参数按关键字查，或用 browser_evaluate 读取` } : {}),
       rebindDebug: globalThis.__fcRebind || null,
       probe: { mutations: mutationCount, ready: document.readyState, resources: performance.getEntriesByType('resource').length } };
   }

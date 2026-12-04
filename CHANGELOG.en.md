@@ -11,6 +11,7 @@ Keep each item to one sentence, describe what users actually notice, and avoid i
 ### Fixed
 
 - When a project lives in a git repository, FinalCheck's session history, memory and local database no longer show up in git status or get committed by `git add -A`.
+- The built-in browser now reads text that sits in plain page blocks (such as a result that appears after a click, a price, or a hint), so it no longer has to read it off a screenshot and misread it.
 
 ### Improved
 

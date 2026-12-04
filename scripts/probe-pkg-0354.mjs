@@ -14,8 +14,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const exe = path.join(root, 'desktop', 'release', 'win-unpacked', 'FinalCheck.exe');
-const out = path.join(root, '.tmp', 'probe-pkg-0354');
+// PROBE_APP_ROOT=<仓库>：改跑那份源码的 electron-vite 构建（做版本对照用）；默认跑本仓库打包产物
+const appRoot = process.env.PROBE_APP_ROOT ? path.resolve(process.env.PROBE_APP_ROOT) : null;
+const exe = appRoot ? path.join(appRoot, 'desktop', 'node_modules', 'electron', 'dist', 'electron.exe')
+  : path.join(root, 'desktop', 'release', 'win-unpacked', 'FinalCheck.exe');
+const appArgs = appRoot ? [path.join(appRoot, 'desktop')] : [];
+const out = path.join(root, '.tmp', `probe-pkg-0354${process.env.PROBE_LABEL ? '-' + process.env.PROBE_LABEL : ''}`);
 const userData = path.join(out, 'user-data');
 const projectDir = path.join(out, 'project');
 const sessionsDir = path.join(projectDir, '.finalcheck', 'sessions');
@@ -64,7 +68,7 @@ const origin = `http://127.0.0.1:${site.address().port}/`;
 
 const { ELECTRON_RUN_AS_NODE: _n, ...env } = process.env;
 const T0 = Date.now();
-const child = spawn(exe, [`--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`, '--no-first-run'], {
+const child = spawn(exe, [...appArgs, `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`, '--no-first-run'], {
   env: {
     ...env, FINALCHECK_UI_SELFCHECK: '1',
     FINALCHECK_CONFIG_FILE: path.join(userData, 'config.json'),
