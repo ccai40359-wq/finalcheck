@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
 
-const HOLD_MS = 320;
+// 鼠标：按下后一移动超过 DRAG_THRESHOLD 就立刻开始拖，不需要先按住不动（桌面通用手感）；
+// 不动就松开仍是普通点击，按多久都不会被当成拖动吞掉。
+// 触屏 / 笔：移动本身是滚动，所以仍需短按住 TOUCH_HOLD_MS 才拿起，期间允许 MOVE_TOLERANCE 的抖动。
+const DRAG_THRESHOLD = 5;
+const TOUCH_HOLD_MS = 260;
 const MOVE_TOLERANCE = 7;
 const EDGE_SIZE = 44;
 const HANDLE = '[data-sidebar-sort-handle]';
@@ -213,7 +217,9 @@ export function useSidebarSort(disabled, onMove) {
       const gap = rows[current.from + 1] ? rows[current.from + 1].top - row.bottom
         : row.top - rows[current.from - 1].bottom;
       current.extent = row.height + gap;
-      current.pressOffset = current.y - handleBounds.top;
+      // 以按下点为锚：鼠标是移动后才拿起的，这时 y 已经离开按下点几像素了
+      current.pressOffset = current.startY - handleBounds.top;
+      window.getSelection?.()?.removeAllRanges();
       current.handleHeight = handleBounds.height;
       current.layer = document.createElement('div');
       current.layer.className = 'fc-sidebar-sort-layer';
@@ -243,9 +249,10 @@ export function useSidebarSort(disabled, onMove) {
       if (gesture || options.current.disabled || !event.isPrimary || event.button !== 0 || event.ctrlKey) return;
       const target = sortTarget(event.target);
       if (!target || target.items.length < 2) return;
+      const mouse = event.pointerType === 'mouse';
       gesture = {
         ...target, pointerId: event.pointerId, pointerType: event.pointerType, x: event.clientX, y: event.clientY,
-        startX: event.clientX, startY: event.clientY, timer: setTimeout(lift, HOLD_MS)
+        startX: event.clientX, startY: event.clientY, timer: mouse ? 0 : setTimeout(lift, TOUCH_HOLD_MS)
       };
       if (event.pointerType === 'touch') window.addEventListener('touchmove', preventTouchScroll, { capture: true, passive: false });
     }
@@ -257,7 +264,10 @@ export function useSidebarSort(disabled, onMove) {
       current.x = event.clientX;
       current.y = event.clientY;
       if (!current.ghost) {
-        if (Math.hypot(current.x - current.startX, current.y - current.startY) > MOVE_TOLERANCE) finish();
+        const distance = Math.hypot(current.x - current.startX, current.y - current.startY);
+        if (current.pointerType === 'mouse') {
+          if (distance > DRAG_THRESHOLD) lift();
+        } else if (distance > MOVE_TOLERANCE) finish();
         return;
       }
       requestPaint();

@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.36.0] - 2026-12-04
+
+### Fixed
+
+- When a project lives in a git repository, FinalCheck's session history, memory and local database no longer show up in git status or get committed by `git add -A`.
+
+### Improved
+
+- Reordering sessions and workspaces in the sidebar feels immediate: with a mouse, just press and drag, with no hold-still wait first, and a slow click no longer gets swallowed as a drag. On touch you still press briefly before dragging, and the wait is shorter.
+
 ## [0.35.9] - 2026-12-03
 
 ### Fixed

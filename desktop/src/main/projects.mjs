@@ -1,7 +1,7 @@
 // 项目文件夹（对齐 deepseek-harness / ZCode Projects）：
 // 每个项目是磁盘上的真实目录，会话与项目记忆都在 <project>/.finalcheck/ 下；
 // 全局只保存「项目列表」注册表（%APPDATA%/FinalCheck/projects.json）。
-import { accessSync, constants, existsSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -41,7 +41,41 @@ async function writeRegistry(reg) {
   await rename(tmp, file);
 }
 
+/**
+ * 项目在 git 仓库里时，把 <项目>/.finalcheck/ 写进仓库的 .git/info/exclude（0.36.0）。
+ * 这里放的是会话记录、记忆和本地数据库：不排除的话 git status 一直挂着它，
+ * agent 或用户一句 `git add -A` 就会把对话内容提交进仓库。
+ * 只写本机的 info/exclude，不改项目的 .gitignore；已跟踪的文件不受影响。
+ * .git 是文件（worktree / submodule）时不动，和 worktree.mjs 的做法一致。
+ */
+export function excludeDataDirFromGit(p) {
+  try {
+    let dir = path.resolve(String(p || ''));
+    for (let depth = 0; depth < 64; depth++) {
+      const dotGit = path.join(dir, '.git');
+      if (existsSync(dotGit)) {
+        if (!statSync(dotGit).isDirectory()) return false;
+        const rel = path.relative(dir, path.join(path.resolve(String(p)), '.finalcheck')).split(path.sep).join('/');
+        const line = `/${rel}/`;
+        const info = path.join(dotGit, 'info');
+        mkdirSync(info, { recursive: true });
+        const file = path.join(info, 'exclude');
+        const cur = existsSync(file) ? readFileSync(file, 'utf8') : '';
+        const escaped = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`^/?${escaped}/?\\s*$`, 'm').test(cur)) return true;
+        appendFileSync(file, `${cur && !cur.endsWith('\n') ? '\n' : ''}# FinalCheck 本地会话 / 记忆 / 数据库（不进提交）\n${line}\n`);
+        return true;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) return false;
+      dir = parent;
+    }
+  } catch { /* 写不了 exclude 只是 git status 多一行，不阻断 */ }
+  return false;
+}
+
 async function ensureDirs(p) {
+  excludeDataDirFromGit(p);
   await mkdir(sessionDirOf(p), { recursive: true });
   await mkdir(memoryDirOf(p), { recursive: true });
 }

@@ -98,6 +98,7 @@ export function createBackend({ ipcMain, getWin, getDataRoot, engineUrl, repoRoo
     process.env.FINALCHECK_MEMORY_DIR = plan.memoryDir;
     await mkdir(plan.sessionsDir, { recursive: true });
     await mkdir(plan.memoryDir, { recursive: true });
+    projects.excludeDataDirFromGit(plan.activeProjectPath);
     activeProjectId = plan.activeProjectId;
     activeProjectPath = plan.activeProjectPath;
     // 只重载 hooks 配置（全局 hooks.json）；不 abort 在跑的回合、不清会话级 SessionStart context：
