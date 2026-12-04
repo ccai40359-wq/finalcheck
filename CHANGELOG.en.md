@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.36.2] - 2026-12-04
+
+### Fixed
+
+- The update button in the bottom-left corner ("Update v…", "Downloading …%", "Restart to install") is no longer cut off at the sidebar edge: while an update is shown, Settings collapses to its gear icon to make room.
+
 ## [0.36.1] - 2026-12-04
 
 ### Fixed

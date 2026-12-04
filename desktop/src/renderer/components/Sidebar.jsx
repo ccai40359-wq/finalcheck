@@ -31,7 +31,7 @@ function SidebarUpdateButton({ state, onAction }) {
   return (
     <button onClick={() => { if (!view.disabled && view.action) onAction?.(view.action); }}
       disabled={view.disabled} title={title}
-      className="ml-auto shrink-0 rounded-md bg-gold/[0.14] px-2 py-1 text-[11px] font-medium leading-none text-goldSoft hover:bg-gold/[0.24] transition-colors disabled:opacity-70 disabled:hover:bg-gold/[0.14]">
+      data-testid="sidebar-update" className="ml-auto shrink-0 whitespace-nowrap rounded-md bg-gold/[0.14] px-2 py-1 text-[11px] font-medium leading-none text-goldSoft hover:bg-gold/[0.24] transition-colors disabled:opacity-70 disabled:hover:bg-gold/[0.14]">
       {label}
     </button>
   );
@@ -51,6 +51,7 @@ export default function Sidebar({
   // 做法：只在**动画进行的 ~220ms 内**去掉模糊，结束立刻恢复——
   // 侧栏本来就 0.86 不透明，去掉模糊肉眼看不出，但合成成本掉一个数量级。
   // 用 transitionend + 兜底计时器双保险（属性没变时 transitionend 不会触发）。
+  const updateShown = sidebarUpdateButton(sidebarUpdate).visible;
   const [animating, setAnimating] = useState(false);
   const asideRef = useRef(null);
   const firstRef = useRef(true);
@@ -252,11 +253,13 @@ export default function Sidebar({
       {/* 底部：Settings + 金色 Update 按钮（0.29.4 起替代旧红点/绿点）。
           绿点（IPC 存活）删除：断连提示不静默消失——Settings 页已有等效提示
           （App.jsx 全局琥珀横幅在 Settings 页同样渲染 + SettingsPage 卡片 ErrorNote）。 */}
-      <div className="px-2 py-2 border-t border-lift/[0.06] flex items-center gap-1">
-        <button onClick={onSettings}
-          className={`flex-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] transition-colors ${
+      <div data-testid="sidebar-footer" className="px-2 py-2 border-t border-lift/[0.06] flex items-center gap-1 min-w-0">
+        {/* 0.36.1 用户截图：侧栏固定 212px，「Settings」+ 手机按钮 + 「Downloading 45%」放不下，更新按钮被侧栏边缘切掉。
+            有更新按钮时 Settings 只留齿轮图标（悬停 / 读屏仍是 Settings），更新按钮完整显示且不换行。 */}
+        <button onClick={onSettings} title="Settings" aria-label="Settings"
+          className={`${updateShown ? 'shrink-0' : 'flex-1 min-w-0'} flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] transition-colors ${
             page === 'settings' ? 'bg-lift/[0.06] text-ink' : 'text-mute hover:text-ink hover:bg-lift/[0.045]'}`}>
-          <IconGear active={page === 'settings'} />Settings
+          <IconGear active={page === 'settings'} />{updateShown ? null : <span className="truncate">Settings</span>}
         </button>
         {/* 0.34.2：手机访问（扫码 / 连着哪台 / 外网通不通）。手机网页里不显示——手机自己就是那台手机 */}
         {typeof window !== 'undefined' && !window.__FC_MOBILE__ ? <MobileButton onOpenSettings={onMobileSettings} /> : null}
