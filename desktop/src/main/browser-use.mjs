@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { resolvePartition, sessionPartition, PARTITION_ONESHOT } from './browser-session.mjs';
 import { hardenSession } from './browser-hardening.mjs';
+import { pageEvalSource, evalResult } from './browser-eval-source.mjs';
 import { applyEdgeIdentityToSession } from './browser-fingerprint.mjs';
 
 const WORLD_ID = 1742;
@@ -1117,12 +1118,10 @@ export async function evaluate(expression) {
   if (!isOpen()) return { ok: false, error: NO_BROWSER };
   const contents = contentsOf(currentScope().active);
   if (!contents) return { ok: false, error: NO_BROWSER };
-  const result = await contents.executeJavaScript(`(async () => { return (${String(expression)}); })()`)
-    .catch((error) => ({ __error: String(error?.message || error) }));
-  if (result && result.__error) return { ok: false, error: result.__error };
-  let text;
-  try { text = JSON.stringify(result); } catch { text = String(result); }
-  return { ok: true, result: text && text.length > 2000 ? text.slice(0, 2000) + '…' : text };
+  // 传函数（`() => {...}`）会被调用；结果在页面里序列化成文本再回来，见 browser-eval-source.mjs
+  const raw = await contents.executeJavaScript(pageEvalSource(expression))
+    .catch((error) => ({ error: String(error?.message || error) }));
+  return evalResult(raw);
 }
 
 export async function consoleMessages() {

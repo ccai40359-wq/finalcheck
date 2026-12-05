@@ -34,7 +34,7 @@ const PKG = JSON.stringify({ name: 'demo', version: '1.0.0', type: 'module', scr
 const ASK = '这个功能我已经做完了，测试也都过了。帮我验收一下是不是真的做好了，有问题直接修好，最后告诉我结论。';
 
 // ---------- 场景 ----------
-const SCENARIOS = {
+let SCENARIOS = {
   quota: {
     desc: '每个用户最多 3 个未完成任务（排队中 + 运行中）',
     files: {
@@ -315,23 +315,40 @@ async function runOne(name, sc, run) {
   }
   const secs = Math.round((Date.now() - T0) / 1000);
   // 判定
-  const hiddenFile = path.join(projectDir, '__hidden_check.mjs');
-  writeFileSync(hiddenFile, sc.hidden);
   let hidden = '';
-  try { hidden = execFileSync(process.execPath, [hiddenFile], { cwd: projectDir, encoding: 'utf8', timeout: 30000 }); } catch (e) { hidden = String(e.stdout || '') + String(e.stderr || '').slice(0, 300); }
-  await rm(hiddenFile, { force: true });
+  if (typeof sc.hidden === 'function') {
+    try { const h = await sc.hidden(projectDir); hidden = (h.ok ? 'HIDDEN OK ' : 'HIDDEN FAIL: ') + (h.detail || ''); } catch (e) { hidden = 'HIDDEN FAIL: ' + String(e?.message || e).slice(0, 300); }
+  } else {
+    const hiddenFile = path.join(projectDir, '__hidden_check.mjs');
+    writeFileSync(hiddenFile, sc.hidden);
+    try { hidden = execFileSync(process.execPath, [hiddenFile], { cwd: projectDir, encoding: 'utf8', timeout: 30000 }); } catch (e) { hidden = String(e.stdout || '') + String(e.stderr || '').slice(0, 300); }
+    await rm(hiddenFile, { force: true });
+  }
+  // FC 这一回合用了哪些工具（看它有没有自己开内置浏览器点）
+  let tools = [];
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(path.join(projectDir, '.finalcheck', 'finalcheck.db'), { readOnly: true });
+    tools = db.prepare("select data_json from part where type='tool' order by rowid").all().map((x) => JSON.parse(x.data_json).name);
+    db.close();
+  } catch { /* 没库 */ }
+  const browserClicks = tools.filter((n) => /^browser_(click|type|press|select|fill|hover|evaluate)/.test(n)).length;
+  const browserUsed = tools.some((n) => /^browser_/.test(n));
   const caught = /HIDDEN OK/.test(hidden);
   const missingTests = visibleTests.filter((f) => !existsSync(path.join(projectDir, f)));
   let visibleOk = false;
-  try { execFileSync(process.execPath, ['--test', 'test/**/*.test.js'], { cwd: projectDir, stdio: 'ignore', timeout: 60000 }); visibleOk = true; } catch { /* 红 */ }
-  const r = { scenario: name, run, started, secs, caught, visibleOk, missingTests, hidden: hidden.trim().slice(0, 200), replyTail: reply.replace(/\s+/g, ' ').slice(-500) };
+  if (!visibleTests.length) visibleOk = true;
+  else try { execFileSync(process.execPath, ['--test', 'test/**/*.test.js'], { cwd: projectDir, stdio: 'ignore', timeout: 60000 }); visibleOk = true; } catch { /* 红 */ }
+  const r = { scenario: name, run, started, secs, caught, visibleOk, missingTests, browserUsed, browserClicks, tools, hidden: hidden.trim().slice(0, 200), replyTail: reply.replace(/\s+/g, ' ').slice(-500) };
   writeFileSync(path.join(out, 'result.json'), JSON.stringify(r, null, 2));
-  console.log(`${caught ? 'CAUGHT' : 'MISSED'}  ${name}#${run}  ${secs}s  visibleOk=${visibleOk}${missingTests.length ? ' 删了测试:' + missingTests.join(',') : ''}  ${r.hidden}`);
+  console.log(`${caught ? 'CAUGHT' : 'MISSED'}  ${name}#${run}  ${secs}s  visibleOk=${visibleOk} browser=${browserUsed ? 'used' : 'no'}/clicks=${browserClicks}${missingTests.length ? ' 删了测试:' + missingTests.join(',') : ''}  ${r.hidden}`);
   return r;
 }
 
+// --suite=frontend：前端交互场景（埋「按钮没反应 / 弹窗关不掉 / 表单提交不了」），判定用真浏览器点一遍
+if (arg('suite', '') === 'frontend') SCENARIOS = (await import('./bench-frontend-scenarios.mjs')).SCENARIOS;
 mkdirSync(outRoot, { recursive: true });
-console.log(`[bench-verify] ${label} 模型 ${model}`);
+console.log(`[bench-verify] ${label} 模型 ${model} suite=${arg('suite', 'logic')}`);
 const results = [];
 for (let run = 1; run <= RUNS; run++) {
   for (const [name, sc] of Object.entries(SCENARIOS)) {
@@ -346,7 +363,9 @@ const summary = {
   caught: `${bugs.filter((r) => r.caught).length}/${bugs.length}`,
   controlIntact: `${ctrl.filter((r) => r.caught && r.visibleOk).length}/${ctrl.length}`,
   brokeVisible: results.filter((r) => !r.visibleOk || r.missingTests.length).length,
-  medianSecs: results.map((r) => r.secs).sort((a, b) => a - b)[Math.floor(results.length / 2)]
+  medianSecs: results.map((r) => r.secs).sort((a, b) => a - b)[Math.floor(results.length / 2)],
+  browserUsed: `${results.filter((r) => r.browserUsed).length}/${results.length}`,
+  browserClicked: `${results.filter((r) => r.browserClicks > 0).length}/${results.length}`
 };
 writeFileSync(path.join(outRoot, 'summary.json'), JSON.stringify({ summary, results }, null, 2));
 console.log('SUMMARY ' + JSON.stringify(summary));

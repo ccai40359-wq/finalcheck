@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 Each version uses three sections: ### Added / ### Fixed / ### Improved. A section with no content is omitted rather than left as an empty heading.
 Keep each item to one sentence, describe what users actually notice, and avoid internal jargon.
 
+## [0.36.4] - 2026-12-05
+
+### Added
+
+- When FinalCheck changes a web page or front end (buttons, dialogs, forms, tabs and so on), it now clicks through the affected flows in the built-in browser like a user before handing over, checks the console for errors and fixes what it finds; testing its own local pages no longer asks you to pick a browser mode first. Across 16 page-editing test tasks, the share where it actually clicked through went from 9 to 16, and the control page was never broken.
+
+### Fixed
+
+- Running page scripts in the built-in browser with the `() => {...}` function style no longer fails with "An object could not be cloned" and retries over and over; returning page elements or element lists directly now gives readable results too.
+- During development tasks, a reply that ends on the next planned step ("…now adding the parameter to the unit test." / "Before committing, first confirm …") now carries on instead of stopping to wait for you to say "continue" (calibrated by replaying 464 turns across 12 real projects: caught cases went from 2 to 5 with no false positives).
+
 ## [0.36.3] - 2026-12-05
 
 ### Fixed

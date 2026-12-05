@@ -32,3 +32,12 @@ test('只报下一步的回复：冒号收尾、「现在试装 / 现在去跑�
   assert.equal(isExecutionProgressReply(fix, '我先查看日志，等你点头后再运行。'), false);
   assert.equal(isExecutionProgressReply(u('解释一下这段代码'), '现在看一下：'), false, '只解释的问题不算动手任务');
 });
+
+test('最后一句是计划句也算没做完（用户 12 个项目 464 个回合回放：0.36.2 接住 2 次 → 5 次，0 误判）', () => {
+  const u = (content) => ({ role: 'user', content });
+  const pr = u('PR #29 审查意见在 PR 评论里（需修改，3 处小改动）：gh pr view 29 --comments\n在同一分支上改完推送，不要开新 PR。改完接着做 #26（tasks.attempt 一直是 0）。');
+  assert.equal(isExecutionProgressReply(pr, '#24 的测试文件不在 main 上，这没关系：#26 是独立 PR。现在给生命周期单测里的 fake db 记录 attempt 参数。'), true);
+  assert.equal(isExecutionProgressReply(pr, 'shared 3 / api 97 / worker 158 / web 94。 提交前先确认 three 缺失确实是既有的。'), true);
+  assert.equal(isExecutionProgressReply(pr, '3 处都改好了，测试全绿，已推送。现在 PR 可以合并。'), false, '完成句不算');
+  assert.equal(isExecutionProgressReply(pr, '都改完了。接下来要不要合并由你决定？'), false, '问用户的不算');
+});

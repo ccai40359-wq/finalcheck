@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { pageEvalSource, evalResult } from './browser-eval-source.mjs';
 
 // 0 = 让 Edge 随机分配（0.33.0 起的默认；以前是固定 9224）
 export const DEFAULT_CDP_PORT = 0;
@@ -604,14 +605,10 @@ export async function typeIntoReal(ref, text) {
 /** 在当前页执行 JS（只读用途优先）。 */
 export async function evaluateReal(expression) {
   const page = await pageOf();
-  const value = await page.evaluate((expr) => {
-    // 表达式在页面内执行；这里必须用 Function 构造（表达式是运行时字符串，不是源码里的代码）
-    const fn = new Function(`return (async () => { return (${expr}); })()`);
-    return fn();
-  }, String(expression));
-  let text;
-  try { text = JSON.stringify(value); } catch { text = String(value); }
-  return { ok: true, result: text && text.length > 2000 ? text.slice(0, 2000) + '…' : text };
+  // 表达式是运行时字符串，只能在页面里用 Function 构造执行；传函数会被调用，结果在页面里序列化（browser-eval-source.mjs）
+  const raw = await page.evaluate((src) => new Function(`return ${src}`)(), pageEvalSource(expression))
+    .catch((error) => ({ error: String(error?.message || error) }));
+  return evalResult(raw);
 }
 
 export function consoleMessagesReal() {

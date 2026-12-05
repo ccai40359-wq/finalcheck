@@ -49,6 +49,10 @@ const DEFER_EXECUTION = /(?:先|只|仅)(?:给(?:个|出)?|写(?:个|出)?|列(?
 const PROGRESS_ONLY = /(?:^|[\n。；，.!;,])\s*(?:我(?:现在|接下来)?(?:先|(?:会|将|要|得)先?|接着)|(?:下一步|接下来)(?:[：:\s]*我)?(?:会|要|将|先)?|(?:还)?(?:要|得)(?=确认|核对|检查)|(?:i(?:'ll| will| am going to| need to)|next,?\s+i(?:'ll| will))|现在(?:我)?(?:就)?)\s*(?:继续|去|再|先|仔细|尝试|来)?\s*(?:确认|核对|查看|检查|读|看|查|定位|修改|修复|执行|运行|测试|验证|分析|整理|写|试|装|安装|跑|打开|用|启动|部署|check\b|read\b|inspect\b|verify\b|run\b|test\b|fix\b|edit\b|update\b|write\b)/i;
 const COMPLETE_OR_WAITING = /[？?]|(?:请|需要|由)你(?:确认|选择|决定|回复|授权|提供|操作)|等(?:待)?(?:你|您|用户)|(?:你|您|用户)(?:先)?(?:点头|批准|确认|授权|同意|回复|决定)后|(?:你的|您的|用户的)(?:同意|确认|批准|回复|许可|授权)|(?:批准|授权|同意|确认)后再|(?:先|暂时)?停在这里|等(?:待)?(?:确认|审批|授权|回复)|(?:已|已经)(?:全部)?(?:完成|修复|修改|验证|通过|写入)|尚未完成的原因|无法(?:继续|执行|修改)|权限不足|缺少(?:授权|权限|凭据)|阻塞|\b(?:please confirm|waiting for|awaiting|pending (?:your|approval)|blocked|completed|verified|i can't|cannot continue)\b/i;
 
+// 最后一句以「现在 / 接下来 / 下一步 / 然后 / （某某前）先」起头、后面跟动作，且不是「已…了」这类完成句
+const LAST_PLAN_SENTENCE = /^(?:[^，,]{0,12}(?:前|后)[，,]?\s*)?(?:现在|接下来|下一步|然后|随后|紧接着|先)(?:我)?(?:就|来|去|再|先)?\s*\S{2,}/;
+const DONE_WORDS = /已经|已(?:完成|修|改|跑|推|提交|通过|合并)|完成了|好了|都过了|全绿|没问题/;
+
 /** A progress message emitted as the final SSE response of an explicit implementation task. */
 export function isExecutionProgressReply(message, reply) {
   if (!message || message.source === 'background-task' || message.source === 'scheduled-wakeup') return false;
@@ -60,7 +64,11 @@ export function isExecutionProgressReply(message, reply) {
   // 0.36.3 用户实测：「推送完成。现在试装本地缺的 web 依赖，好用真浏览器看一眼「无痕」小标和设置页：」被当成最终回复，回合停了。
   // 冒号结尾说明后面本该跟着动作；旧规则只认「我先…」「接下来我会…」，也不认「改这 4 处」「改完跑单测」「推送后」是动手任务。
   const announcesNext = /[：:]\s*$/.test(answer);
-  return answer.length <= 420 && !COMPLETE_OR_WAITING.test(answer) && (PROGRESS_ONLY.test(answer) || announcesNext);
+  // 最后一句是计划句（「现在给 fake db 记录 attempt 参数。」「提交前先确认 three 缺失确实是既有的。」）：
+  // 用户真实会话里这类结尾之后都要手动说「继续」（0.36.4 用 12 个项目 464 个回合回放校准，未出现误判）。
+  const lastSentence = answer.split(/[。！!\n]+/).map((x) => x.trim()).filter(Boolean).at(-1) || '';
+  const planTail = LAST_PLAN_SENTENCE.test(lastSentence) && !DONE_WORDS.test(answer) && !/可以|能够|可能|应该|需要你|由你/.test(lastSentence);
+  return answer.length <= 420 && !COMPLETE_OR_WAITING.test(answer) && (PROGRESS_ONLY.test(answer) || announcesNext || planTail);
 }
 
 const DESKTOP_TARGET = /操控(?:电脑|桌面)|(?:电脑|桌面)(?:的)?(?:软件|应用|程序|客户端|窗口)|(?:桌面|电脑)(?:上|屏幕)|(?:桌面|电脑)本身|(?:电脑|桌面|整个)屏幕|(?:鼠标|键盘|任务栏|开始菜单)|(?:微信|企业微信|钉钉|飞书|记事本|计算器|资源管理器|文件管理器|剪映|远程桌面)|\b(?:word|excel|wps|powerpoint|notepad|calculator|photoshop|outlook|wechat|qq|desktop|mouse|keyboard|taskbar)\b/i;
